@@ -274,6 +274,21 @@ export default {
             }
         })
 
+        const esc = str =>
+            this.ctx?.utils?.escapeHTML
+                ? this.ctx.utils.escapeHTML(str)
+                : String(str ?? '').replace(
+                      /[&<>"']/g,
+                      m =>
+                          ({
+                              '&': '&amp;',
+                              '<': '&lt;',
+                              '>': '&gt;',
+                              '"': '&quot;',
+                              "'": '&#39;',
+                          })[m]
+                  )
+
         const renderContacts = () => {
             const container = contactSection.querySelector(
                 '.space-y-2.max-h-48'
@@ -283,8 +298,8 @@ export default {
                     .map(
                         c => `
                     <label class="flex items-center p-3 bg-gray-50 rounded-lg border border-gray-100 cursor-pointer hover:bg-indigo-50 hover:border-indigo-200 transition-colors">
-                        <input type="checkbox" name="split-contact" value="${c.id}" class="size-5 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500">
-                        <span class="ml-3 font-medium text-gray-700">${c.name}</span>
+                        <input type="checkbox" name="split-contact" value="${esc(c.id)}" class="size-5 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500">
+                        <span class="ml-3 font-medium text-gray-700">${esc(c.name)}</span>
                     </label>
                 `
                     )
@@ -305,7 +320,7 @@ export default {
                 payerSelect.innerHTML = contacts
                     .map(
                         c =>
-                            `<option value="${c.id}" ${String(c.id) === String(currentPayerVal) ? 'selected' : ''}>${c.name}</option>`
+                            `<option value="${esc(c.id)}" ${String(c.id) === String(currentPayerVal) ? 'selected' : ''}>${esc(c.name)}</option>`
                     )
                     .join('')
             }
@@ -345,11 +360,11 @@ export default {
                 <div class="flex items-center gap-2">
                     <select class="custom-person-name flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm outline-none" data-idx="${idx}">
                         <option value="__me__" ${entry.id === '__me__' ? 'selected' : ''}>我</option>
-                        ${contacts.map(c => `<option value="${c.id}" ${String(c.id) === String(entry.id) ? 'selected' : ''}>${c.name}</option>`).join('')}
+                        ${contacts.map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(entry.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
                     </select>
                     <div class="relative flex-1">
                         <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
-                        <input type="number" class="custom-person-amount w-full pl-7 pr-2 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm outline-none" data-idx="${idx}" value="${entry.amount}" placeholder="0">
+                        <input type="number" class="custom-person-amount w-full pl-7 pr-2 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm outline-none" data-idx="${idx}" value="${esc(entry.amount)}" placeholder="0">
                     </div>
                     <button class="remove-person p-2 text-gray-400 hover:text-red-500" data-idx="${idx}">
                         <i class="fa-solid fa-times"></i>

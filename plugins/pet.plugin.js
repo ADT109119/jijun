@@ -265,6 +265,26 @@ export default {
             const rect = pet.getBoundingClientRect()
             dragOffsetX = clientX - rect.left
             dragOffsetY = clientY - rect.top
+
+            // 僅在拖曳期間動態掛載 document 監聽器，避免常駐非被動 touchmove 拖慢全站捲動
+            bindDragListeners()
+        }
+
+        const unbindDragListeners = () => {
+            document.removeEventListener('mousemove', onDrag)
+            document.removeEventListener('mouseup', endDrag)
+            document.removeEventListener('touchmove', onDrag)
+            document.removeEventListener('touchend', endDrag)
+            document.removeEventListener('touchcancel', endDrag)
+        }
+
+        const bindDragListeners = () => {
+            unbindDragListeners()
+            document.addEventListener('mousemove', onDrag)
+            document.addEventListener('mouseup', endDrag)
+            document.addEventListener('touchmove', onDrag, { passive: false })
+            document.addEventListener('touchend', endDrag)
+            document.addEventListener('touchcancel', endDrag)
         }
 
         const onDrag = e => {
@@ -284,8 +304,9 @@ export default {
             pet.style.top = `${clientY - dragOffsetY}px`
         }
 
-        const endDrag = e => {
+        const endDrag = _e => {
             if (currentState !== 'dragging') return
+            unbindDragListeners()
 
             currentState = 'idle'
             pet.classList.remove('pet-scruffed')
@@ -397,12 +418,7 @@ export default {
 
         // --- Events ---
         pet.addEventListener('mousedown', startDrag)
-        document.addEventListener('mousemove', onDrag)
-        document.addEventListener('mouseup', endDrag)
-
         pet.addEventListener('touchstart', startDrag, { passive: false })
-        document.addEventListener('touchmove', onDrag, { passive: false })
-        document.addEventListener('touchend', endDrag)
 
         // Interaction Messages
         const messages = [
@@ -463,6 +479,22 @@ export default {
 
         // Initialize Loop
         scheduleWander()
+
+        this._cleanup = () => {
+            clearTimeout(wanderTimer)
+            unbindDragListeners()
+            pet.remove()
+            const styleEl = document.getElementById('pet-plugin-styles')
+            if (styleEl) styleEl.remove()
+        }
+
         console.log('Smart Pet initialized')
+    },
+
+    destroy() {
+        if (typeof this._cleanup === 'function') {
+            this._cleanup()
+            this._cleanup = null
+        }
     },
 }

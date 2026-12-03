@@ -191,7 +191,7 @@ export default {
 
                 <div class="mb-6">
                     <label class="block text-sm font-bold text-gray-700 mb-1">選項 (每行一個)</label>
-                    <textarea id="wheel-items" rows="8" class="w-full p-2 border rounded-lg focus:ring-2 focus:ring-wabi-primary outline-none" placeholder="雞腿便當&#10;牛肉麵&#10;麥當勞">${wheel.items.join('\n')}</textarea>
+                    <textarea id="wheel-items" rows="8" class="w-full p-2 border rounded-lg focus:ring-2 focus:ring-wabi-primary outline-none" placeholder="雞腿便當&#10;牛肉麵&#10;麥當勞"></textarea>
                     <p class="text-xs text-gray-500 mt-1">至少輸入兩個選項</p>
                 </div>
 
@@ -201,6 +201,11 @@ export default {
                 </div>
             </div>
         `
+
+        const wheelItemsEl = content.querySelector('#wheel-items')
+        if (wheelItemsEl) {
+            wheelItemsEl.value = (wheel.items || []).join('\n')
+        }
 
         content
             .querySelector('#wheel-cancel-btn')

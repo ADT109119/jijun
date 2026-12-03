@@ -201,21 +201,14 @@ export default {
                 }
             }
 
-            if (!barcodeDetector) {
-                if (!window.jsQR) {
-                    try {
-                        await this.loadScript(
-                            'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js'
-                        )
-                    } catch (e) {
-                        this.context.ui.showToast(
-                            '無法載入掃描模組，請檢查網路連線',
-                            'error'
-                        )
-                        closeModal()
-                        return
-                    }
-                }
+            const localDecodeQr = this.context?.lib?.decodeQrCanvas
+            if (!barcodeDetector && typeof localDecodeQr !== 'function') {
+                this.context.ui.showToast(
+                    '此裝置不支援離線 QR Code 掃描模組',
+                    'error'
+                )
+                closeModal()
+                return
             }
 
             let lastScanTime = 0
@@ -355,63 +348,20 @@ export default {
                                     y: pt.y + sy,
                                 })),
                             }))
-                        } else if (window.jsQR) {
-                            const imageData = cropCtx.getImageData(
-                                0,
-                                0,
-                                cropSize,
-                                cropSize
-                            )
-                            const code = window.jsQR(
-                                imageData.data,
-                                imageData.width,
-                                imageData.height,
-                                {
-                                    inversionAttempts: 'dontInvert',
-                                }
-                            )
-                            if (code) {
+                        } else if (typeof localDecodeQr === 'function') {
+                            const decodedText = await localDecodeQr(cropCanvas)
+                            if (decodedText) {
                                 qrResults = [
                                     {
-                                        rawValue: code.data,
-                                        // 將離線畫布坐標映射回主畫布坐標
+                                        rawValue: decodedText,
                                         cornerPoints: [
+                                            { x: sx, y: sy },
+                                            { x: sx + cropSize, y: sy },
                                             {
-                                                x:
-                                                    code.location.topLeftCorner
-                                                        .x + sx,
-                                                y:
-                                                    code.location.topLeftCorner
-                                                        .y + sy,
+                                                x: sx + cropSize,
+                                                y: sy + cropSize,
                                             },
-                                            {
-                                                x:
-                                                    code.location.topRightCorner
-                                                        .x + sx,
-                                                y:
-                                                    code.location.topRightCorner
-                                                        .y + sy,
-                                            },
-                                            {
-                                                x:
-                                                    code.location
-                                                        .bottomRightCorner.x +
-                                                    sx,
-                                                y:
-                                                    code.location
-                                                        .bottomRightCorner.y +
-                                                    sy,
-                                            },
-                                            {
-                                                x:
-                                                    code.location
-                                                        .bottomLeftCorner.x +
-                                                    sx,
-                                                y:
-                                                    code.location
-                                                        .bottomLeftCorner.y +
-                                                    sy,
-                                            },
+                                            { x: sx, y: sy + cropSize },
                                         ],
                                     },
                                 ]
@@ -964,11 +914,26 @@ export default {
                         '#winning-numbers-content'
                     )
 
+                    const esc = str =>
+                        this.context?.utils?.escapeHTML
+                            ? this.context.utils.escapeHTML(str)
+                            : String(str ?? '').replace(
+                                  /[&<>"']/g,
+                                  m =>
+                                      ({
+                                          '&': '&amp;',
+                                          '<': '&lt;',
+                                          '>': '&gt;',
+                                          '"': '&quot;',
+                                          "'": '&#39;',
+                                      })[m]
+                              )
+
                     if (winData) {
                         winContent.innerHTML = `
-                        <div class="bg-white/70 p-2.5 rounded-lg border border-white"><span class="text-gray-500 text-xs block mb-1">特別獎 (1000萬)</span> <span class="font-bold text-red-500 font-mono tracking-wider">${winData.super}</span></div>
-                        <div class="bg-white/70 p-2.5 rounded-lg border border-white"><span class="text-gray-500 text-xs block mb-1">特獎 (200萬)</span> <span class="font-bold text-red-500 font-mono tracking-wider">${winData.special}</span></div>
-                        <div class="col-span-2 bg-white/70 p-2.5 rounded-lg border border-white"><span class="text-gray-500 text-xs block mb-1">頭獎 (20萬)</span> <span class="font-bold text-gray-700 font-mono tracking-wider">${winData.first.join(' , ')}</span></div>
+                        <div class="bg-white/70 p-2.5 rounded-lg border border-white"><span class="text-gray-500 text-xs block mb-1">特別獎 (1000萬)</span> <span class="font-bold text-red-500 font-mono tracking-wider">${esc(winData.super)}</span></div>
+                        <div class="bg-white/70 p-2.5 rounded-lg border border-white"><span class="text-gray-500 text-xs block mb-1">特獎 (200萬)</span> <span class="font-bold text-red-500 font-mono tracking-wider">${esc(winData.special)}</span></div>
+                        <div class="col-span-2 bg-white/70 p-2.5 rounded-lg border border-white"><span class="text-gray-500 text-xs block mb-1">頭獎 (20萬)</span> <span class="font-bold text-gray-700 font-mono tracking-wider">${(winData.first || []).map(esc).join(' , ')}</span></div>
                     `
                         winContainer.classList.remove('hidden')
                     } else {
@@ -1004,19 +969,19 @@ export default {
                                     '<span class="text-xs text-gray-400 bg-gray-50 px-2.5 py-1 rounded-full border border-gray-100">未中獎</span>'
                             }
 
-                            const y = inv.date.substring(0, 3)
-                            const m = inv.date.substring(3, 5)
-                            const d = inv.date.substring(5, 7)
+                            const y = esc(String(inv.date || '').substring(0, 3))
+                            const m = esc(String(inv.date || '').substring(3, 5))
+                            const d = esc(String(inv.date || '').substring(5, 7))
 
                             // 若有紀錄店家名稱，也顯示在清單上
                             const storeBadge = inv.storeName
-                                ? `<span class="text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded ml-2">${inv.storeName}</span>`
+                                ? `<span class="text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded ml-2">${esc(inv.storeName)}</span>`
                                 : ''
 
                             return `
                         <div class="bg-white p-4 rounded-xl shadow-sm border ${borderClass} flex justify-between items-center transition-all hover:shadow-md">
                             <div>
-                                <div class="font-bold text-gray-800 text-lg tracking-widest font-mono flex items-center">${inv.number} ${storeBadge}</div>
+                                <div class="font-bold text-gray-800 text-lg tracking-widest font-mono flex items-center">${esc(inv.number)} ${storeBadge}</div>
                                 <div class="text-xs text-gray-500 mt-1.5 flex items-center gap-1">
                                     <i class="fa-regular fa-calendar-check opacity-70"></i> ${y}/${m}/${d}
                                 </div>
@@ -1025,7 +990,7 @@ export default {
                                 <div class="font-bold text-gray-700 text-lg">$${inv.amount.toLocaleString()}</div>
                                 <div class="flex items-center gap-2">
                                     ${statusHtml}
-                                    <button class="delete-invoice-btn text-gray-400 hover:text-red-500 transition-colors p-1" data-scanned-at="${inv.scannedAt}" title="移除發票">
+                                    <button class="delete-invoice-btn text-gray-400 hover:text-red-500 transition-colors p-1" data-scanned-at="${esc(inv.scannedAt)}" title="移除發票">
                                         <i class="fa-regular fa-trash-can"></i>
                                     </button>
                                 </div>
