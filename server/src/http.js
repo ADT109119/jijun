@@ -18,16 +18,23 @@
  * - frame-ancestors 'none' + X-Frame-Options DENY：防點擊劫持。
  * - X-Robots-Tag：自架版預設為 'noindex, nofollow'（NO_INDEX=0 時才關閉）。
  */
-export function getSecurityHeaders() {
+export function getSecurityHeaders(options = {}) {
     const isNoIndex =
         typeof process === 'undefined' ||
         !process.env ||
         (process.env.NO_INDEX !== '0' && process.env.SELF_HOST_NO_INDEX !== '0')
+    const isHttps = options?.isHttps === true
     return {
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
         'Referrer-Policy': 'strict-origin-when-cross-origin',
         ...(isNoIndex ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+        ...(isHttps
+            ? {
+                  'Strict-Transport-Security':
+                      'max-age=31536000; includeSubDomains',
+              }
+            : {}),
         'Permissions-Policy':
             'geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=()',
         'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
@@ -88,8 +95,13 @@ export function jsonResponse(body, status, corsHeaders, extraHeaders) {
  * @param {string} allowedOriginsStr  逗號分隔允許的 origin
  * @returns {Headers}
  */
-export function getCorsHeaders(request, allowedOriginsStr) {
-    const origin = request.headers.get('Origin') || ''
+/**
+ * 根據原始 Origin 字串產生 CORS headers（供 standalone Node.js 早期錯誤回應與 Web Request 共用）。
+ * @param {string} origin
+ * @param {string} allowedOriginsStr
+ * @returns {Headers}
+ */
+export function getCorsHeadersForOrigin(origin, allowedOriginsStr) {
     const allowedOrigins = (allowedOriginsStr || '').split(',').map(o =>
         o.trim()
     )
@@ -111,4 +123,9 @@ export function getCorsHeaders(request, allowedOriginsStr) {
     )
     headers.set('Access-Control-Max-Age', '86400')
     return headers
+}
+
+export function getCorsHeaders(request, allowedOriginsStr) {
+    const origin = request.headers.get('Origin') || ''
+    return getCorsHeadersForOrigin(origin, allowedOriginsStr)
 }

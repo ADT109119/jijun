@@ -28,7 +28,8 @@ import { readFile } from 'node:fs/promises'
 import { existsSync, statSync } from 'node:fs'
 import { resolve, normalize, extname, join, sep } from 'node:path'
 import { handleRequest } from './index.js'
-import { SECURITY_HEADERS, getSecurityHeaders } from './http.js'
+import { getSecurityHeaders, getCorsHeadersForOrigin } from './http.js'
+import { isPrivateOrLoopbackIp } from './auth.js'
 import { SqliteStore } from './db.js'
 
 const PORT = parseInt(process.env.PORT || '8080', 10)
@@ -64,6 +65,14 @@ if (process.env.SELF_HOST_ADMIN_TOKEN) {
     if (userCount === 0) {
         const { hashPin } = await import('./auth.js')
         const adminToken = process.env.SELF_HOST_ADMIN_TOKEN
+        // 啟動期校驗長度與登入規則（4–128 字元）完全一致，避免建立無法登入的 admin 帳號
+        if (adminToken.length < 4 || adminToken.length > 128) {
+            console.error(
+                `[SelfHost] ❌ SELF_HOST_ADMIN_TOKEN 長度無效（目前 ${adminToken.length} 字元，需介於 4–128 字元之間），拒絕啟動以避免管理員帳號永久鎖死。`
+            )
+            store.close()
+            process.exit(1)
+        }
         // H-2 防禦：admin token 就是 admin 帳號的 PIN，過短等於給攻擊者
         // 一個公開帳號名（admin）+ 短口令的暴力入口。低於 16 字元明確警告。
         if (adminToken.length < 16) {
@@ -91,18 +100,29 @@ if (process.env.SELF_HOST_ADMIN_TOKEN) {
         console.log('[SelfHost] 公開註冊：已啟用')
     }
 
+    const parsedRetention =
+        process.env.BACKUP_RETENTION_COUNT !== undefined &&
+        process.env.BACKUP_RETENTION_COUNT !== ''
+            ? parseInt(process.env.BACKUP_RETENTION_COUNT, 10)
+            : 100
+    const parsedQuota =
+        process.env.BACKUP_TOTAL_QUOTA_BYTES !== undefined &&
+        process.env.BACKUP_TOTAL_QUOTA_BYTES !== ''
+            ? parseInt(process.env.BACKUP_TOTAL_QUOTA_BYTES, 10)
+            : 500 * 1024 * 1024
+
     ctx = {
         store,
         env: {
             ...env,
-            BACKUP_RETENTION_COUNT: parseInt(
-                process.env.BACKUP_RETENTION_COUNT || '100',
-                10
-            ),
-            BACKUP_TOTAL_QUOTA_BYTES: parseInt(
-                process.env.BACKUP_TOTAL_QUOTA_BYTES || String(500 * 1024 * 1024),
-                10
-            ),
+            BACKUP_RETENTION_COUNT:
+                Number.isFinite(parsedRetention) && parsedRetention >= 0
+                    ? parsedRetention
+                    : 100,
+            BACKUP_TOTAL_QUOTA_BYTES:
+                Number.isFinite(parsedQuota) && parsedQuota >= 0
+                    ? parsedQuota
+                    : 500 * 1024 * 1024,
             SELF_HOST_ALLOW_REGISTER: allowRegister,
         },
     }
@@ -286,14 +306,45 @@ function getMaxBodyBytes(urlPath) {
 }
 
 /**
+ * 僅在 TRUST_PROXY=1 且連線來源為私有/迴環位址時採信 x-forwarded-proto（限 http/https）。
+ */
+function resolveProtocol(req) {
+    if (
+        process.env.TRUST_PROXY === '1' &&
+        isPrivateOrLoopbackIp(req.socket?.remoteAddress || '')
+    ) {
+        const rawProto = req.headers['x-forwarded-proto']
+        if (typeof rawProto === 'string') {
+            const first = rawProto.split(',')[0].trim().toLowerCase()
+            if (first === 'https' || first === 'http') {
+                return first
+            }
+        }
+    }
+    return 'http'
+}
+
+/** 驗證並解析請求 URL，畸形 Host 或路徑回傳 null（由上層轉為 400 Bad Request） */
+function parseRequestUrl(req, protocol) {
+    const rawHost = req.headers.host || `localhost:${PORT}`
+    if (typeof rawHost !== 'string' || /[\s/@\\]/.test(rawHost)) {
+        return null
+    }
+    try {
+        return new URL(req.url || '/', `${protocol}://${rawHost}`)
+    } catch (_) {
+        return null
+    }
+}
+
+/**
  * 將 Node.js HTTP request 轉換為 Web API Request 物件
  * @param {import('http').IncomingMessage} req
+ * @param {URL} parsedUrl
  * @returns {Promise<Request>}
  */
-async function toWebRequest(req) {
-    const protocol = req.headers['x-forwarded-proto'] || 'http'
-    const host = req.headers.host || `localhost:${PORT}`
-    const url = `${protocol}://${host}${req.url}`
+async function toWebRequest(req, parsedUrl) {
+    const url = parsedUrl.toString()
 
     const headers = new Headers()
     for (const [key, value] of Object.entries(req.headers)) {
@@ -310,7 +361,7 @@ async function toWebRequest(req) {
     let body = null
 
     if (hasBody) {
-        const urlPath = req.url ? req.url.split('?')[0] : ''
+        const urlPath = parsedUrl.pathname || ''
         const maxBytes = getMaxBodyBytes(urlPath)
         const cl = Number(req.headers['content-length'] || 0)
         if (cl > maxBytes) {
@@ -331,8 +382,8 @@ async function toWebRequest(req) {
                 const tok = m ? m[1].trim() : ''
                 const u = tok && ctx?.store ? await ctx.store.verifyToken(tok) : null
                 if (!u) {
-                const err = new Error('Unauthorized')
-                err.status = 401
+                    const err = new Error('Unauthorized')
+                    err.status = 401
                     throw err
                 }
             }
@@ -365,6 +416,16 @@ async function toWebRequest(req) {
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'])
 
 const server = createServer(async (req, res) => {
+    const protocol = resolveProtocol(req)
+    const isHttps = protocol === 'https'
+    const corsEntries = Object.fromEntries(
+        getCorsHeadersForOrigin(
+            String(req.headers.origin || ''),
+            env.ALLOWED_ORIGINS
+        ).entries()
+    )
+    const secHeaders = getSecurityHeaders({ isHttps })
+
     try {
         // L-2（紅隊報告）：非白名單方法（TRACE/PATCH/...）一律 405，
         // 不再落入後續處理產生 500。
@@ -372,13 +433,23 @@ const server = createServer(async (req, res) => {
             res.writeHead(405, {
                 'Content-Type': 'application/json',
                 Allow: 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
-                ...getSecurityHeaders(),
+                ...corsEntries,
+                ...secHeaders,
             })
             res.end(JSON.stringify({ error: 'Method not allowed' }))
             return
         }
 
-        const rawUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`)
+        const rawUrl = parseRequestUrl(req, protocol)
+        if (!rawUrl) {
+            res.writeHead(400, {
+                'Content-Type': 'application/json',
+                ...corsEntries,
+                ...secHeaders,
+            })
+            res.end(JSON.stringify({ error: 'Invalid Host or URL' }))
+            return
+        }
 
         // 爬蟲控制：/robots.txt（自架版預設拒絕所有爬蟲，NO_INDEX=0 時放行）
         if (
@@ -393,7 +464,7 @@ const server = createServer(async (req, res) => {
                 : 'User-agent: *\nAllow: /\n'
             res.writeHead(200, {
                 'Content-Type': 'text/plain; charset=utf-8',
-                ...getSecurityHeaders(),
+                ...secHeaders,
                 'Cache-Control': 'public, max-age=86400',
             })
             if (req.method === 'HEAD') {
@@ -411,10 +482,14 @@ const server = createServer(async (req, res) => {
         ) {
             const staticResponse = await serveStatic(rawUrl.pathname)
             if (staticResponse) {
-                res.writeHead(
-                    staticResponse.status,
-                    Object.fromEntries(staticResponse.headers.entries())
+                const outHeaders = Object.fromEntries(
+                    staticResponse.headers.entries()
                 )
+                if (isHttps && !outHeaders['strict-transport-security']) {
+                    outHeaders['Strict-Transport-Security'] =
+                        'max-age=31536000; includeSubDomains'
+                }
+                res.writeHead(staticResponse.status, outHeaders)
                 if (req.method === 'HEAD') {
                     res.end()
                 } else {
@@ -424,21 +499,24 @@ const server = createServer(async (req, res) => {
             }
         }
 
-        const webRequest = await toWebRequest(req)
+        const webRequest = await toWebRequest(req, rawUrl)
         const webResponse = await handleRequest(webRequest, env, ctx)
 
-        res.writeHead(
-            webResponse.status,
-            Object.fromEntries(webResponse.headers.entries())
-        )
+        const outHeaders = Object.fromEntries(webResponse.headers.entries())
+        if (isHttps && !outHeaders['strict-transport-security']) {
+            outHeaders['Strict-Transport-Security'] =
+                'max-age=31536000; includeSubDomains'
+        }
+        res.writeHead(webResponse.status, outHeaders)
         const responseBody = await webResponse.text()
         res.end(responseBody)
     } catch (err) {
         if (err && err.status === 401) {
             res.writeHead(401, {
                 'Content-Type': 'application/json',
-                'Connection': 'close',
-                ...getSecurityHeaders(),
+                Connection: 'close',
+                ...corsEntries,
+                ...secHeaders,
             })
             res.end(JSON.stringify({ error: 'Unauthorized' }))
             req.resume()
@@ -447,8 +525,9 @@ const server = createServer(async (req, res) => {
         if (err && err.status === 413) {
             res.writeHead(413, {
                 'Content-Type': 'application/json',
-                'Connection': 'close',
-                ...getSecurityHeaders(),
+                Connection: 'close',
+                ...corsEntries,
+                ...secHeaders,
             })
             res.end(JSON.stringify({ error: 'Payload Too Large' }))
             req.resume()
@@ -457,7 +536,8 @@ const server = createServer(async (req, res) => {
         console.error('Server error:', err)
         res.writeHead(500, {
             'Content-Type': 'application/json',
-            ...getSecurityHeaders(),
+            ...corsEntries,
+            ...secHeaders,
         })
         res.end(JSON.stringify({ error: 'Internal server error' }))
     }

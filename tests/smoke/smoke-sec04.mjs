@@ -6,13 +6,20 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-// 本機快取版本與 Playwright 期待版本不符時，退回系統 Chrome
-const cached = join(homedir(), '.cache/ms-playwright/chromium-1223/chrome-linux/chrome')
-const launchOpts = existsSync(cached)
-    ? { executablePath: cached }
-    : (existsSync('/usr/bin/google-chrome')
-        ? { executablePath: '/usr/bin/google-chrome' }
-        : {})
+// 本機快取版本與 Playwright 期待版本不符時，退回系統 Chrome（支援 Linux 與 macOS）
+const launchOpts = (() => {
+    const candidates = [
+        join(homedir(), '.cache/ms-playwright/chromium-1223/chrome-linux/chrome'),
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        '/usr/bin/google-chrome',
+        '/usr/bin/chromium-browser',
+        '/usr/bin/chromium',
+    ]
+    for (const p of candidates) {
+        if (existsSync(p)) return { executablePath: p }
+    }
+    return {}
+})()
 
 const BASE = process.env.SMOKE_BASE || 'http://localhost:4173'
 const DIRTY = '"><img src=x onerror="window.__pwn=1">'

@@ -420,26 +420,64 @@ export class ThemeManager {
             svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
         }
 
-        // 移除可嵌入 HTML/腳本/樣式的可疑元素
-        svg.querySelectorAll(
-            'script, foreignObject, iframe, embed, object, style, link'
-        ).forEach(el => el.remove())
+        // 嚴格 SVG 標籤白名單（阻斷 script, foreignObject, iframe, style, use, image 及 SMIL animate/set 等）
+        const ALLOWED_SVG_TAGS = new Set([
+            'svg',
+            'path',
+            'circle',
+            'ellipse',
+            'rect',
+            'line',
+            'polyline',
+            'polygon',
+            'g',
+            'defs',
+            'lineargradient',
+            'radialgradient',
+            'stop',
+            'title',
+            'clippath',
+            'mask',
+            'a',
+        ])
 
-        // 遍歷所有節點，移除事件屬性與危險連結 (javascript:, data:text/html, vbscript:)
+        for (const el of Array.from(svg.querySelectorAll('*'))) {
+            if (!ALLOWED_SVG_TAGS.has(el.tagName.toLowerCase())) {
+                el.remove()
+            }
+        }
+
+        // 遍歷所有保留節點，移除事件屬性與任何危險協議/樣式
+        const URI_ATTRS = new Set([
+            'href',
+            'xlink:href',
+            'src',
+            'data',
+            'action',
+            'formaction',
+        ])
         const nodes = [svg, ...svg.querySelectorAll('*')]
         for (const el of nodes) {
             for (const attr of Array.from(el.attributes)) {
                 const name = attr.name.toLowerCase()
-                const value = attr.value.toLowerCase().trim()
+                // eslint-disable-next-line no-control-regex
+                const normalized = attr.value.replace(/[\x00-\x20]+/g, '').toLowerCase()
                 if (name.startsWith('on')) {
                     el.removeAttribute(attr.name)
                 } else if (
-                    ['href', 'xlink:href', 'src', 'data', 'action'].includes(
-                        name
-                    ) &&
-                    (value.startsWith('javascript:') ||
-                        value.startsWith('data:text/html') ||
-                        value.startsWith('vbscript:'))
+                    name === 'style' &&
+                    (normalized.includes('javascript:') ||
+                        normalized.includes('vbscript:') ||
+                        normalized.includes('data:') ||
+                        normalized.includes('expression(') ||
+                        normalized.includes('@import'))
+                ) {
+                    el.removeAttribute(attr.name)
+                } else if (
+                    URI_ATTRS.has(name) &&
+                    (normalized.startsWith('javascript:') ||
+                        normalized.startsWith('vbscript:') ||
+                        normalized.startsWith('data:'))
                 ) {
                     el.removeAttribute(attr.name)
                 }
@@ -460,8 +498,15 @@ export class ThemeManager {
 
     applyIconReplacements(iconsConfig) {
         for (const [selector, replacementInfo] of Object.entries(iconsConfig)) {
-            const elements = document.querySelectorAll(selector)
+            let elements
+            try {
+                elements = document.querySelectorAll(selector)
+            } catch (e) {
+                console.warn(`Invalid icon replacement selector "${selector}":`, e)
+                continue
+            }
             elements.forEach(el => {
+                if (!el.parentNode) return
                 if (
                     el.nextElementSibling &&
                     el.nextElementSibling.classList.contains(

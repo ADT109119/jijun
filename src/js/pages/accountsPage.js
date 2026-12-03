@@ -730,7 +730,7 @@ export class AccountsPage {
                     '請輸入 FontAwesome class（如 fas fa-heart）'
                 )
             }
-            document.querySelectorAll('.icon-option').forEach(b => {
+            modal.querySelectorAll('.icon-option').forEach(b => {
                 b.classList.remove('border-wabi-primary', 'bg-wabi-primary/10')
                 b.classList.add('border-wabi-border')
             })
@@ -787,9 +787,9 @@ export class AccountsPage {
         const iconSelector = document.getElementById('icon-selector')
 
         const bindIconSelection = () => {
-            document.querySelectorAll('.icon-option').forEach(btn => {
+            modal.querySelectorAll('.icon-option').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    document.querySelectorAll('.icon-option').forEach(b => {
+                    modal.querySelectorAll('.icon-option').forEach(b => {
                         b.classList.remove(
                             'border-wabi-primary',
                             'bg-wabi-primary/10'
@@ -860,7 +860,7 @@ export class AccountsPage {
         })
 
         // 顏色選擇
-        const colorOptions = document.querySelectorAll('.color-option')
+        const colorOptions = modal.querySelectorAll('.color-option')
         const customColorPickerInput = document.getElementById(
             'custom-color-picker-input'
         )

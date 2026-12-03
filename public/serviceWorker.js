@@ -6,7 +6,22 @@ const BUILD_HASH = 'dev' // build 時自動注入（assets 清單的 hash；dev 
 // 快取命名帶 BUILD_HASH：新 build 的 SW 用新快取，舊快取在 activate 時清理
 const APP_CACHE = `app-v${APP_VERSION}-${BUILD_HASH}` // install 時的 precache（本機 assets + 核心 + CDN）
 const DYNAMIC_CACHE = `dynamic-v${APP_VERSION}-${BUILD_HASH}` // 執行期快取
+const MAX_DYNAMIC_CACHE_ENTRIES = 60 // 執行期快取最大筆數上限，避免無限膨脹
 const NETWORK_TIMEOUT_MS = 5000 // 有快取時網路載入超過 5 秒即直接使用快取開啟
+
+async function trimDynamicCache(cache) {
+    try {
+        const keys = await cache.keys()
+        if (keys.length > MAX_DYNAMIC_CACHE_ENTRIES) {
+            const overflow = keys.length - MAX_DYNAMIC_CACHE_ENTRIES
+            await Promise.all(
+                keys.slice(0, overflow).map(req => cache.delete(req))
+            )
+        }
+    } catch (_) {
+        // 忽略清理過程錯誤，不影響主請求回應
+    }
+}
 
 // 核心檔案（本機伺服）
 const CORE_URLS = [
@@ -42,10 +57,19 @@ self.addEventListener('install', event => {
                 // dev 或 manifest 不可用：只預快取 CORE + CDN
             }
 
-            // 2) 逐 URL put（cross-origin 沒有 CORS header 時回應是 opaque，仍可入快取）
+            // 2) 逐 URL put（僅快取 2xx 或 opaque 回應，避免 404/500 污染 precache）
             const put = async url => {
                 try {
-                    await cache.put(url, await fetch(url, { cache: 'no-cache' }))
+                    const res = await fetch(url, { cache: 'no-cache' })
+                    if (res && (res.ok || res.type === 'opaque')) {
+                        await cache.put(url, res)
+                    } else {
+                        console.warn(
+                            'precache 跳過非 2xx 回應:',
+                            url,
+                            res?.status
+                        )
+                    }
                 } catch (err) {
                     console.warn('precache 失敗（首次使用會走網路）:', url)
                 }
@@ -174,15 +198,30 @@ self.addEventListener('fetch', event => {
         return
     }
 
-    // 開發模式（BUILD_HASH === 'dev' 或 localhost/127.0.0.1）下，/src/ 源代碼或 JS 腳本一律網路優先，
-    // 防止熱修復時代碼被 Service Worker 靜態快取截斷
-    const isLocalDev = BUILD_HASH === 'dev' || reqUrl.hostname === 'localhost' || reqUrl.hostname === '127.0.0.1'
-    if (isLocalDev && (reqUrl.pathname.startsWith('/src/') || reqUrl.pathname.endsWith('.js'))) {
+    // 開發模式（僅以 BUILD_HASH === 'dev' 判定，避免 Capacitor 原生 https://localhost 誤判）：
+    // /src/ 源代碼或 JS 腳本一律網路優先，防止熱修復時代碼被靜態快取截斷
+    const isLocalDev = BUILD_HASH === 'dev'
+    if (
+        isLocalDev &&
+        (reqUrl.pathname.startsWith('/src/') || reqUrl.pathname.endsWith('.js'))
+    ) {
         event.respondWith(networkFirst(event.request, event))
         return
     }
 
-    // 其餘同源靜態資源（assets、icon、themes 等）：cache-first
+    // 商店清單、主題 JSON、內建推廣設定等可熱更新資料走網路優先，避免舊快取卡死更新
+    if (
+        reqUrl.pathname === '/internal-ads.json' ||
+        (reqUrl.pathname.startsWith('/plugins/') &&
+            reqUrl.pathname.endsWith('.json')) ||
+        (reqUrl.pathname.startsWith('/themes/') &&
+            reqUrl.pathname.endsWith('.json'))
+    ) {
+        event.respondWith(networkFirst(event.request, event))
+        return
+    }
+
+    // 其餘同源靜態資源（assets、icon 等）：cache-first
     event.respondWith(cacheFirst(event.request))
 })
 
@@ -200,10 +239,17 @@ async function networkFirst(request, event) {
         try {
             const networkResponse = await networkFetch
             if (networkResponse && networkResponse.status === 200) {
-                // 成功獲取，更新快取（只存同源）
-                if (new URL(request.url).origin === self.location.origin) {
+                // 成功獲取，更新快取（只存同源，且忽略 ?t= cache-buster 避免膨脹 DYNAMIC_CACHE）
+                const parsedUrl = new URL(request.url)
+                if (
+                    parsedUrl.origin === self.location.origin &&
+                    !parsedUrl.searchParams.has('t')
+                ) {
                     const cache = await caches.open(DYNAMIC_CACHE)
-                    await cache.put(request, networkResponse.clone()).catch(() => {})
+                    await cache
+                        .put(request, networkResponse.clone())
+                        .catch(() => {})
+                    await trimDynamicCache(cache)
                 }
                 return networkResponse
             }
@@ -258,14 +304,19 @@ async function cacheFirst(request) {
         // 快取中沒有，從網路獲取
         const networkResponse = await fetch(request)
 
-        // 僅快取同源且成功的靜態回應，嚴禁快取跨域回應
+        // 僅快取同源且成功的靜態回應，嚴禁快取跨域回應與 ?t= cache-buster 鍵
+        const parsedUrl = new URL(request.url)
         if (
             networkResponse &&
             networkResponse.ok &&
-            new URL(request.url).origin === self.location.origin
+            parsedUrl.origin === self.location.origin &&
+            !parsedUrl.searchParams.has('t')
         ) {
             const cache = await caches.open(DYNAMIC_CACHE)
-            cache.put(request, networkResponse.clone()).catch(() => {})
+            cache
+                .put(request, networkResponse.clone())
+                .then(() => trimDynamicCache(cache))
+                .catch(() => {})
         }
         return networkResponse
     } catch (error) {
@@ -311,7 +362,7 @@ self.addEventListener('message', event => {
                 .showNotification(title, {
                     tag: 'daily-reminder',
                     body: body,
-                    icon: '/icon/icon-192x192.png',
+                    icon: '/icon/icon.png',
                     showTrigger: new TimestampTrigger(timestamp),
                 })
                 .catch(err =>
@@ -332,7 +383,7 @@ self.addEventListener('message', event => {
                     self.registration.showNotification(title, {
                         tag: 'daily-reminder',
                         body: body,
-                        icon: '/icon/icon-192x192.png',
+                        icon: '/icon/icon.png',
                     })
                 }, delay)
             }
@@ -382,19 +433,41 @@ self.addEventListener('notificationclick', event => {
 
 // Helper: query IndexedDB for today's totals
 function getTodayTotal() {
+    const EXCLUDED_CATEGORIES = new Set([
+        'transfer',
+        'balance_adjustment',
+        'debt_collection',
+        'debt_repayment',
+    ])
     return new Promise(resolve => {
         // Open without version parameter to automatically use the latest active DB version
         const request = indexedDB.open('EasyAccountingDB')
         request.onerror = () => resolve({ income: 0, expense: 0 })
         request.onsuccess = event => {
             const db = event.target.result
+            let settled = false
+            const finish = result => {
+                if (settled) return
+                settled = true
+                try {
+                    db.close()
+                } catch (_) {
+                    // ignore close errors
+                }
+                resolve(result)
+            }
+
             if (!db.objectStoreNames.contains('records')) {
-                resolve({ income: 0, expense: 0 })
+                finish({ income: 0, expense: 0 })
                 return
             }
             try {
-                const transaction = db.transaction('records', 'readonly')
-                const store = transaction.objectStore('records')
+                const hasSettings = db.objectStoreNames.contains('settings')
+                const storeNames = hasSettings
+                    ? ['records', 'settings']
+                    : ['records']
+                const transaction = db.transaction(storeNames, 'readonly')
+                const recordStore = transaction.objectStore('records')
 
                 // Use local timezone instead of UTC to avoid early morning widget calculations showing yesterday's data
                 const d = new Date()
@@ -406,28 +479,54 @@ function getTodayTotal() {
                 let income = 0
                 let expense = 0
 
-                const cursorRequest = store.openCursor()
-                cursorRequest.onsuccess = e => {
-                    const cursor = e.target.result
-                    if (cursor) {
-                        const record = cursor.value
-                        if (record.date === todayStr) {
-                            const amount = parseFloat(record.amount) || 0
-                            if (record.type === 'income') {
-                                income += amount
-                            } else if (record.type === 'expense') {
-                                expense += amount
+                const scanRecords = activeLedgerId => {
+                    const cursorRequest = recordStore.openCursor()
+                    cursorRequest.onsuccess = e => {
+                        const cursor = e.target.result
+                        if (cursor) {
+                            const record = cursor.value
+                            const recLedgerId = Number(record.ledgerId ?? 1)
+                            if (
+                                record.date === todayStr &&
+                                recLedgerId === activeLedgerId &&
+                                !EXCLUDED_CATEGORIES.has(record.category) &&
+                                record.type !== 'transfer'
+                            ) {
+                                const amount = parseFloat(record.amount) || 0
+                                if (record.type === 'income') {
+                                    income += amount
+                                } else if (record.type === 'expense') {
+                                    expense += amount
+                                }
                             }
+                            cursor.continue()
+                        } else {
+                            finish({ income, expense })
                         }
-                        cursor.continue()
-                    } else {
-                        resolve({ income, expense })
                     }
+                    cursorRequest.onerror = () =>
+                        finish({ income: 0, expense: 0 })
                 }
-                cursorRequest.onerror = () => resolve({ income: 0, expense: 0 })
+
+                transaction.onerror = () => finish({ income: 0, expense: 0 })
+                transaction.onabort = () => finish({ income: 0, expense: 0 })
+
+                if (hasSettings) {
+                    const settingsStore = transaction.objectStore('settings')
+                    const ledgerReq = settingsStore.get('activeLedgerId')
+                    ledgerReq.onsuccess = () => {
+                        const val = Number(ledgerReq.result?.value)
+                        scanRecords(
+                            Number.isFinite(val) && val > 0 ? val : 1
+                        )
+                    }
+                    ledgerReq.onerror = () => scanRecords(1)
+                } else {
+                    scanRecords(1)
+                }
             } catch (err) {
                 console.error('Error querying IndexedDB in SW:', err)
-                resolve({ income: 0, expense: 0 })
+                finish({ income: 0, expense: 0 })
             }
         }
     })

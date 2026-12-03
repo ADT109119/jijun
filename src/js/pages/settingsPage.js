@@ -1481,4 +1481,11 @@ export class SettingsPage {
             })
         }
     }
+
+    destroy() {
+        if (this._themeChangeListener) {
+            window.removeEventListener('themechange', this._themeChangeListener)
+            this._themeChangeListener = null
+        }
+    }
 }

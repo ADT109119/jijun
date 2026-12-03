@@ -28,6 +28,7 @@ export class PluginStorage {
         this.saveTimeout = null
         this.savePromiseResolve = null
         this.savePromise = null
+        this._dirty = false
     }
 
     /**
@@ -132,6 +133,7 @@ export class PluginStorage {
                 pluginData.storage = { ...this.cache }
                 await tx.store.put(pluginData)
                 await tx.done
+                this._dirty = false
             } catch (e) {
                 console.error(
                     `[PluginStorage] Failed to save storage to DB for ${this.pluginId}`,
@@ -176,6 +178,7 @@ export class PluginStorage {
             pluginData.storage = { ...this.cache }
             await tx.store.put(pluginData)
             await tx.done
+            this._dirty = false
         } catch (e) {
             console.error(
                 `[PluginStorage] Failed to flush storage to DB for ${this.pluginId}`,
@@ -194,14 +197,19 @@ export class PluginStorage {
      * Call this when the plugin is being unloaded.
      */
     async destroy() {
-        // Flush any pending writes before cleanup
-        if (Object.keys(this.cache).length > 0) {
+        // Flush any pending writes (including clear()/removeItem() leaving cache empty) before cleanup
+        if (
+            this._dirty ||
+            this.saveTimeout ||
+            Object.keys(this.cache).length > 0
+        ) {
             await this.flush()
         }
         if (this.saveTimeout) {
             clearTimeout(this.saveTimeout)
             this.saveTimeout = null
         }
+        this._dirty = false
         this.cache = Object.create(null)
         this.savePromise = null
         this.savePromiseResolve = null
@@ -215,6 +223,7 @@ export class PluginStorage {
     setItem(key, value) {
         // Ensure string representation to match localStorage behavior
         this.cache[key] = String(value)
+        this._dirty = true
         this._saveToDB()
     }
 
@@ -234,6 +243,7 @@ export class PluginStorage {
     removeItem(key) {
         if (key in this.cache) {
             delete this.cache[key]
+            this._dirty = true
             this._saveToDB()
         }
     }
@@ -243,6 +253,7 @@ export class PluginStorage {
      */
     clear() {
         this.cache = Object.create(null)
+        this._dirty = true
         this._saveToDB()
     }
 

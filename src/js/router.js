@@ -5,6 +5,7 @@ export class Router {
         this.app = app
         this.routes = {}
         this.currentHash = null
+        this.currentPage = null
         this.navItems = document.querySelectorAll('.nav-item')
     }
 
@@ -49,8 +50,19 @@ export class Router {
                 pageName
             )
 
+            // 切頁前銷毀前一個頁面（釋放 Chart.js / Observer / 全域監聽器）
+            if (this.currentPage && typeof this.currentPage.destroy === 'function') {
+                try {
+                    this.currentPage.destroy()
+                } catch (e) {
+                    console.warn('Error destroying previous page:', e)
+                }
+            }
+            this.currentPage = null
+
             const page = this.routes[pageName]
             if (page) {
+                this.currentPage = page
                 if (this.app.appContainer && this.app.appContainer.classList) {
                     this.app.appContainer.classList.remove('plugin-page')
                 }

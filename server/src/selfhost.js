@@ -26,7 +26,7 @@
  * | DELETE | /backups/:id            | 刪除備份                          |
  */
 
-import { getCorsHeaders, jsonResponse, SECURITY_HEADERS } from './http.js'
+import { getCorsHeaders, jsonResponse, getSecurityHeaders } from './http.js'
 import {
     hashPin,
     loginLimiter,
@@ -104,7 +104,7 @@ function isValidUsername(username) {
 }
 
 function isValidPin(pin) {
-    return typeof pin === 'string' && pin.length >= 4 && pin.length <= 64
+    return typeof pin === 'string' && pin.length >= 4 && pin.length <= 128
 }
 
 function isValidDeviceId(deviceId) {
@@ -195,6 +195,10 @@ function isValidChange(c) {
         typeof c === 'object' &&
         ['add', 'update', 'delete'].includes(c.operation) &&
         typeof c.storeName === 'string' &&
+        c.storeName.length > 0 &&
+        c.storeName.length <= 128 &&
+        // eslint-disable-next-line no-control-regex
+        !/[\x00-\x1f\x7f]/.test(c.storeName) &&
         typeof c.timestamp === 'number' &&
         isFinite(c.timestamp)
     )
@@ -594,7 +598,18 @@ export async function handlePull(request, ctx, corsHeaders) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
     }
     const url = new URL(request.url)
-    const since = Number(url.searchParams.get('since') || 0)
+    const rawSince = url.searchParams.get('since')
+    let since = 0
+    if (rawSince !== null && rawSince !== '') {
+        since = Number(rawSince)
+        if (!Number.isFinite(since) || since < 0) {
+            return jsonResponse(
+                { error: 'Invalid since parameter' },
+                400,
+                corsHeaders
+            )
+        }
+    }
     const excludeDevice = url.searchParams.get('deviceId') || null
 
     const devices = await ctx.store.getUserDevices(user.id)
@@ -647,10 +662,14 @@ export async function handleBackupPut(request, ctx, corsHeaders) {
     }
     if (
         typeof body.fileName !== 'string' ||
+        body.fileName.trim().length === 0 ||
+        body.fileName.trim() === '.' ||
         body.fileName.length > 255 ||
         body.fileName.includes('/') ||
         body.fileName.includes('\\') ||
-        body.fileName.includes('..')
+        body.fileName.includes('..') ||
+        // eslint-disable-next-line no-control-regex
+        /[\x00-\x1f\x7f]/.test(body.fileName)
     ) {
         return jsonResponse({ error: 'Invalid fileName' }, 400, corsHeaders)
     }
@@ -690,44 +709,51 @@ export async function handleBackupPut(request, ctx, corsHeaders) {
     // 一律以實際 Buffer 位元組計算，絕不信任 client size
     const actualSize = Buffer.byteLength(body.content, 'utf8')
 
-    // 數量保留策略：先試算淘汰超出 retention - 1 的舊備份後之預估容量
-    const retention = ctx.env.BACKUP_RETENTION_COUNT || 100
-    let pruneFreedBytes = 0
-    if (retention > 1) {
-        const toPrune = ctx.store.db.prepare(
-            `SELECT COALESCE(SUM(size), 0) AS freed FROM backups WHERE id IN (
-                SELECT id FROM backups WHERE user_id = ?
-                ORDER BY created_at DESC LIMIT -1 OFFSET ?
-            )`
-        ).get(user.id, retention - 1)
-        pruneFreedBytes = Number(toPrune?.freed || 0)
-    }
+    // 使用 ?? 與有限非負檢查，正確支援 0 或 1 設定值
+    const rawRetention = ctx.env.BACKUP_RETENTION_COUNT
+    const parsedRetention =
+        rawRetention === undefined || rawRetention === null || rawRetention === ''
+            ? 100
+            : Number(rawRetention)
+    const retention =
+        Number.isFinite(parsedRetention) && parsedRetention >= 0
+            ? Math.floor(parsedRetention)
+            : 100
 
-    // 容量配額檢查：若「淘汰預計釋出後 + 新備份大小」超過配額，即刻拒絕，絕不提前誤刪舊備份
-    const currentTotal = await ctx.store.getUserBackupsTotalSize(user.id)
-    const projectedTotal = currentTotal - pruneFreedBytes + actualSize
-    const maxQuota = Number(ctx.env.BACKUP_TOTAL_QUOTA_BYTES) || 500 * 1024 * 1024
-    if (projectedTotal > maxQuota) {
-        const maxQuotaMb = Math.round(maxQuota / (1024 * 1024))
-        return jsonResponse(
-            { error: `Backup storage quota exceeded (${maxQuotaMb} MB limit)` },
-            413,
-            corsHeaders
+    const rawQuota = ctx.env.BACKUP_TOTAL_QUOTA_BYTES
+    const parsedQuota =
+        rawQuota === undefined || rawQuota === null || rawQuota === ''
+            ? 500 * 1024 * 1024
+            : Number(rawQuota)
+    const maxQuota =
+        Number.isFinite(parsedQuota) && parsedQuota >= 0
+            ? parsedQuota
+            : 500 * 1024 * 1024
+
+    // 以單一 BEGIN IMMEDIATE 交易原子完成配額檢查、舊備份淘汰與寫入（防 TOCTOU 競態）
+    let backup
+    try {
+        backup = await ctx.store.putBackupWithQuotaAndRetention(
+            user.id,
+            deviceId,
+            body.fileName,
+            body.content,
+            actualSize,
+            { retention, maxQuota }
         )
+    } catch (err) {
+        if (err?.code === 'QUOTA_EXCEEDED') {
+            const maxQuotaMb = Math.round(maxQuota / (1024 * 1024))
+            return jsonResponse(
+                {
+                    error: `Backup storage quota exceeded (${maxQuotaMb} MB limit)`,
+                },
+                413,
+                corsHeaders
+            )
+        }
+        throw err
     }
-
-    // 容量通過後才執行淘汰舊備份與寫入
-    if (retention > 1) {
-        await ctx.store.pruneBackups(user.id, retention - 1)
-    }
-
-    const backup = await ctx.store.putBackup(
-        user.id,
-        deviceId,
-        body.fileName,
-        body.content,
-        actualSize
-    )
 
     return jsonResponse(
         {
@@ -790,7 +816,7 @@ export async function handleBackupGet(
         status: 200,
         headers: {
             ...Object.fromEntries(corsHeaders.entries()),
-            ...SECURITY_HEADERS,
+            ...getSecurityHeaders(),
             'Content-Type': 'application/json',
             'Cache-Control': 'no-store',
         },
@@ -907,13 +933,20 @@ export async function handleAdminResetPin(
     if (!admin) {
         return jsonResponse({ error: 'Admin required' }, 403, corsHeaders)
     }
-    const target = await ctx.store.getUserByUsername(username)
-    if (!target) {
-        return jsonResponse({ error: 'User not found' }, 404, corsHeaders)
+    if (!isValidUsername(username)) {
+        return jsonResponse({ error: 'Invalid username' }, 400, corsHeaders)
     }
     const body = await readJsonBody(request, 4096)
     if (!body || !isValidPin(body.pin)) {
-        return jsonResponse({ error: 'Invalid PIN (4-64 chars)' }, 400, corsHeaders)
+        return jsonResponse(
+            { error: 'Invalid PIN (4-128 chars)' },
+            400,
+            corsHeaders
+        )
+    }
+    const target = await ctx.store.getUserByUsername(username)
+    if (!target) {
+        return jsonResponse({ error: 'User not found' }, 404, corsHeaders)
     }
     await ctx.store.resetUserPin(target.id, await hashPin(body.pin))
     return jsonResponse({ username, pin: body.pin }, 200, corsHeaders)
@@ -1173,6 +1206,9 @@ export async function handleSharedGet(
     if (!user) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
     }
+    if (!isValidLedgerUuid(uuid)) {
+        return jsonResponse({ error: 'Invalid ledgerUuid' }, 400, corsHeaders)
+    }
     const shared = await ctx.store.getSharedLedger(uuid)
     if (!shared) {
         return jsonResponse({ error: 'Shared ledger not found' }, 404, corsHeaders)
@@ -1211,6 +1247,9 @@ export async function handleSharedPut(
     const user = await authenticate(request, ctx.store)
     if (!user) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
+    }
+    if (!isValidLedgerUuid(uuid)) {
+        return jsonResponse({ error: 'Invalid ledgerUuid' }, 400, corsHeaders)
     }
     const shared = await ctx.store.getSharedLedger(uuid)
     if (!shared) {
@@ -1282,6 +1321,9 @@ export async function handleSharedListMembers(
     if (!user) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
     }
+    if (!isValidLedgerUuid(uuid)) {
+        return jsonResponse({ error: 'Invalid ledgerUuid' }, 400, corsHeaders)
+    }
     const shared = await ctx.store.getSharedLedger(uuid)
     if (!shared) {
         return jsonResponse({ error: 'Shared ledger not found' }, 404, corsHeaders)
@@ -1323,6 +1365,9 @@ export async function handleSharedAddMember(
     const user = await authenticate(request, ctx.store)
     if (!user) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
+    }
+    if (!isValidLedgerUuid(uuid)) {
+        return jsonResponse({ error: 'Invalid ledgerUuid' }, 400, corsHeaders)
     }
     const rlKey = `member_add|${user.id}`
     const blocked = memberAddLimiter.check(rlKey)
@@ -1381,6 +1426,9 @@ export async function handleSharedRemoveMember(
     if (!user) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
     }
+    if (!isValidLedgerUuid(uuid)) {
+        return jsonResponse({ error: 'Invalid ledgerUuid' }, 400, corsHeaders)
+    }
     const shared = await ctx.store.getSharedLedger(uuid)
     if (!shared) {
         return jsonResponse({ error: 'Shared ledger not found' }, 404, corsHeaders)
@@ -1421,6 +1469,9 @@ export async function handleSharedDelete(
     if (!user) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
     }
+    if (!isValidLedgerUuid(uuid)) {
+        return jsonResponse({ error: 'Invalid ledgerUuid' }, 400, corsHeaders)
+    }
     const shared = await ctx.store.getSharedLedger(uuid)
     if (!shared) {
         return jsonResponse({ error: 'Shared ledger not found' }, 404, corsHeaders)
@@ -1459,7 +1510,7 @@ export async function handleSelfHostRoute(request, ctx) {
             status: 204,
             headers: {
                 ...Object.fromEntries(corsHeaders.entries()),
-                ...SECURITY_HEADERS,
+                ...getSecurityHeaders(),
             },
         })
     }

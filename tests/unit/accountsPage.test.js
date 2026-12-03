@@ -31,6 +31,15 @@ vi.mock('../../src/js/utils.js', () => ({
         }
         return { style: '', className: '' }
     },
+    roundMoney: (val, decimals = 2) => {
+        const num = Number(val)
+        if (!Number.isFinite(num)) return 0
+        const factor = Math.pow(10, decimals)
+        const rounded =
+            Math.round((num + Math.sign(num) * Number.EPSILON) * factor) / factor
+        return Object.is(rounded, -0) ? 0 : rounded
+    },
+    safeJsonParse: str => JSON.parse(str),
 }))
 
 import { showToast, customAlert, customConfirm } from '../../src/js/utils.js'

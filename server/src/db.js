@@ -57,7 +57,6 @@ export class SqliteStore {
         this.dbPath = dbPath
         /** @type {import('node:sqlite').DatabaseSync|null} */
         this.db = null
-        this._changeKeyStmt = null
         this._changeInsertStmt = null
     }
 
@@ -168,10 +167,6 @@ export class SqliteStore {
 
         // 準備常用 prepared statements（node:sqlite 為同步 API，
         // 包裝成 async 方法以符合抽象介面）
-        this._changeKeyStmt = this.db.prepare(
-            `SELECT timestamp, operation, store_name FROM sync_changes
-             WHERE device_id = ?`
-        )
         this._changeInsertStmt = this.db.prepare(
             `INSERT INTO sync_changes (device_id, user_id, timestamp, operation, store_name, record_id, data)
              VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -350,18 +345,27 @@ export class SqliteStore {
             .all()
     }
 
-    /** 重置 PIN 並撤銷該使用者既有 token。@returns {Promise<boolean>} 成功與否 */
+    /** 重置 PIN 並原子撤銷該使用者既有 token。@returns {Promise<boolean>} 成功與否 */
     async resetUserPin(userId, newPinHash) {
-        const result = this.db
-            .prepare('UPDATE users SET pin_hash = ? WHERE id = ?')
-            .run(newPinHash, userId)
-        if (Number(result.changes) > 0) {
-            this.db
-                .prepare('DELETE FROM user_tokens WHERE user_id = ?')
-                .run(userId)
-            return true
+        this.db.exec('BEGIN IMMEDIATE')
+        try {
+            const result = this.db
+                .prepare('UPDATE users SET pin_hash = ? WHERE id = ?')
+                .run(newPinHash, userId)
+            const updated = Number(result.changes) > 0
+            if (updated) {
+                this.db
+                    .prepare('DELETE FROM user_tokens WHERE user_id = ?')
+                    .run(userId)
+            }
+            this.db.exec('COMMIT')
+            return updated
+        } catch (err) {
+            try {
+                this.db.exec('ROLLBACK')
+            } catch (_) {}
+            throw err
         }
-        return false
     }
 
     /** 註銷單一 Token（登出撤銷） */
@@ -681,11 +685,23 @@ export class SqliteStore {
             )
             .get(tokenHash)
         if (!row) return null
-        // 90 天滑動有效期，逾期自動清除
+        // 90 天滑動有效期，逾期自動清除；每日最多刷新一次 created_at 避免寫入放大
+        const now = Date.now()
         const maxAgeMs = 90 * 24 * 60 * 60 * 1000
-        if (Date.now() - row.token_created_at > maxAgeMs) {
-            this.db.prepare('DELETE FROM user_tokens WHERE token_hash = ?').run(tokenHash)
+        const refreshThrottleMs = 24 * 60 * 60 * 1000
+        if (now - row.token_created_at > maxAgeMs) {
+            this.db
+                .prepare('DELETE FROM user_tokens WHERE token_hash = ?')
+                .run(tokenHash)
             return null
+        }
+        if (now - row.token_created_at > refreshThrottleMs) {
+            this.db
+                .prepare(
+                    'UPDATE user_tokens SET created_at = ? WHERE token_hash = ?'
+                )
+                .run(now, tokenHash)
+            row.token_created_at = now
         }
         return row
     }
@@ -876,38 +892,6 @@ export class SqliteStore {
         return this.appendDeviceLogChanges(deviceId, [change])
     }
 
-    /**
-     * 清理裝置 sync log 中超過保留期的變更。
-     * @returns {Promise<number>} 移除筆數
-     */
-    async pruneDeviceLog(deviceId, keepMs) {
-        const existing = await this.getDeviceLog(deviceId)
-        if (!existing) return 0
-        let parsed
-        try {
-            parsed = JSON.parse(existing.content)
-        } catch (_) {
-            return 0
-        }
-        if (!Array.isArray(parsed.changes)) return 0
-
-        const cutoff = Date.now() - keepMs
-        const before = parsed.changes.length
-        parsed.changes = parsed.changes.filter(c => c.timestamp >= cutoff)
-        const removed = before - parsed.changes.length
-        if (removed > 0) {
-            await this.putDeviceLog(deviceId, JSON.stringify(parsed), Date.now())
-            const userId = (await this.getDevice(deviceId))?.user_id || 0
-            this.db
-                .prepare(
-                    'DELETE FROM sync_changes WHERE device_id = ? AND timestamp < ?'
-                )
-                .run(deviceId, cutoff)
-            void userId
-        }
-        return removed
-    }
-
     // ──────────────────────────────────────────────
     // Backups
     // ──────────────────────────────────────────────
@@ -915,19 +899,112 @@ export class SqliteStore {
     /** @returns {Promise<object>} backup row */
     async putBackup(userId, deviceId, fileName, content, size) {
         const now = Date.now()
+        const byteSize =
+            typeof size === 'number' && Number.isFinite(size) && size >= 0
+                ? size
+                : Buffer.byteLength(content, 'utf8')
         const result = this.db
             .prepare(
                 `INSERT INTO backups (user_id, device_id, file_name, content, size, created_at)
                  VALUES (?, ?, ?, ?, ?, ?)`
             )
-            .run(userId, deviceId, fileName, content, size || content.length, now)
+            .run(userId, deviceId, fileName, content, byteSize, now)
         return {
             id: Number(result.lastInsertRowid),
             user_id: userId,
             device_id: deviceId,
             file_name: fileName,
-            size: size || content.length,
+            size: byteSize,
             created_at: now,
+        }
+    }
+
+    /**
+     * 原子執行配額檢查、舊備份淘汰與新備份寫入（BEGIN IMMEDIATE 交易鎖消除 TOCTOU 競態）。
+     * - retention >= 1：寫入前最多保留 retention - 1 筆既有備份（修正 retention=1 不清理問題）
+     * - retention === 0：不依筆數淘汰，僅受 maxQuota 限制
+     * - 若寫入後預估總容量 > maxQuota：回滾且絕不誤刪既有備份，拋出 err.code = 'QUOTA_EXCEEDED'
+     */
+    async putBackupWithQuotaAndRetention(
+        userId,
+        deviceId,
+        fileName,
+        content,
+        size,
+        { retention = 100, maxQuota = 500 * 1024 * 1024 } = {}
+    ) {
+        const byteSize =
+            typeof size === 'number' && Number.isFinite(size) && size >= 0
+                ? size
+                : Buffer.byteLength(content, 'utf8')
+        const now = Date.now()
+        const keepBeforeInsert = retention >= 1 ? retention - 1 : -1
+
+        this.db.exec('BEGIN IMMEDIATE')
+        try {
+            const totalRow = this.db
+                .prepare(
+                    'SELECT COALESCE(SUM(size), 0) AS total FROM backups WHERE user_id = ?'
+                )
+                .get(userId)
+            const currentTotal = Number(totalRow?.total || 0)
+
+            let pruneFreedBytes = 0
+            if (keepBeforeInsert >= 0) {
+                const toPrune = this.db
+                    .prepare(
+                        `SELECT COALESCE(SUM(size), 0) AS freed FROM backups WHERE id IN (
+                            SELECT id FROM backups WHERE user_id = ?
+                            ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?
+                        )`
+                    )
+                    .get(userId, keepBeforeInsert)
+                pruneFreedBytes = Number(toPrune?.freed || 0)
+            }
+
+            const projectedTotal = currentTotal - pruneFreedBytes + byteSize
+            if (projectedTotal > maxQuota) {
+                this.db.exec('ROLLBACK')
+                const err = new Error('Backup storage quota exceeded')
+                err.code = 'QUOTA_EXCEEDED'
+                err.maxQuota = maxQuota
+                throw err
+            }
+
+            if (keepBeforeInsert >= 0) {
+                this.db
+                    .prepare(
+                        `DELETE FROM backups WHERE id IN (
+                            SELECT id FROM backups WHERE user_id = ?
+                            ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?
+                        )`
+                    )
+                    .run(userId, keepBeforeInsert)
+            }
+
+            const result = this.db
+                .prepare(
+                    `INSERT INTO backups (user_id, device_id, file_name, content, size, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?)`
+                )
+                .run(userId, deviceId, fileName, content, byteSize, now)
+
+            this.db.exec('COMMIT')
+            return {
+                id: Number(result.lastInsertRowid),
+                user_id: userId,
+                device_id: deviceId,
+                file_name: fileName,
+                size: byteSize,
+                created_at: now,
+            }
+        } catch (err) {
+            if (err?.code !== 'QUOTA_EXCEEDED') {
+                try {
+                    this.db.exec('ROLLBACK')
+                } catch (_) {}
+            }
+            throw err
         }
     }
 

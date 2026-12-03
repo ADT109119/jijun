@@ -7,6 +7,8 @@ import {
     buildDebtLookupMaps,
     findDebtForRecord,
     isDebtSettlementRecord,
+    roundMoney,
+    safeJsonParse,
 } from './utils.js'
 
 const openDB =
@@ -193,7 +195,7 @@ export function computeNetCashflowBalance(
             typeof r.amount === 'number' && Number.isFinite(r.amount)
                 ? r.amount
                 : 0
-        balance += r.type === 'income' ? amt : -amt
+        balance = roundMoney(balance + (r.type === 'income' ? amt : -amt))
     }
     return balance
 }
@@ -206,12 +208,31 @@ class DataService {
         this.useLocalStorage = false
         this.hookProvider = null // Function to trigger hooks
         this._syncDeviceId = localStorage.getItem('sync_device_id') || 'unknown'
+        this._autoPayPromise = null
+        this._settlementLockTail = Promise.resolve()
+        this._importing = false
+        this._syncLockRunner = null
 
         /** @type {number} 當前啟用的帳本 ID（預設 1 = 預設帳本） */
         this.activeLedgerId = parseInt(
             localStorage.getItem('activeLedgerId') || '1',
             10
         )
+    }
+
+    /** 註冊外部同步互斥鎖執行器（由 SyncService 綁定，確保匯入與雲端同步互斥） */
+    setSyncLockRunner(runner) {
+        this._syncLockRunner = typeof runner === 'function' ? runner : null
+    }
+
+    /** 序列化債務／群組結算操作，避免併發連點造成重複入帳或覆寫 payments */
+    _withSettlementLock(fn) {
+        const run = this._settlementLockTail.then(() => fn())
+        this._settlementLockTail = run.then(
+            () => undefined,
+            () => undefined
+        )
+        return run
     }
 
     setHookProvider(fn) {
@@ -283,6 +304,17 @@ class DataService {
 
                 // If it's the first time using the app, try to migrate from localStorage
                 await this.migrateFromLocalStorage()
+                // 鏡像目前啟用帳本 ID 至 IndexedDB settings，供 Service Worker 讀取（SW 無法存取 localStorage）
+                if (
+                    !this.db?.objectStoreNames ||
+                    typeof this.db.objectStoreNames.contains !== 'function' ||
+                    this.db.objectStoreNames.contains('settings')
+                ) {
+                    this.saveSetting({
+                        key: 'activeLedgerId',
+                        value: this.activeLedgerId,
+                    }).catch(() => {})
+                }
             } else {
                 // 瀏覽器根本沒有 IndexedDB（極端環境）：才允許降級
                 throw new Error('indexeddb_not_supported')
@@ -1244,14 +1276,15 @@ class DataService {
                 }
             }
 
-            const tx = this.db.transaction('records', 'readwrite')
-            const store = tx.objectStore('records')
-            const record = await store.get(id)
+            // 先以只讀交易讀取原紀錄，避免在 readwrite 交易內 await 外掛 hook 觸發 TransactionInactiveError
+            const readTx = this.db.transaction('records', 'readonly')
+            const record = await readTx.objectStore('records').get(id)
+            await readTx.done
 
             if (record) {
                 let finalUpdates = { ...updates, ...extraUpdates }
                 if (!skipLog) {
-                    // Hook: Before Update
+                    // Hook: Before Update（於交易外執行，確保支援非同步確認彈窗）
                     const updatesWithHook = await this.triggerHook(
                         'onRecordUpdateBefore',
                         { old: record, updates: finalUpdates }
@@ -1265,7 +1298,10 @@ class DataService {
                     if (record.uuid) finalUpdates.uuid = record.uuid // 鎖定 UUID，避免 Unique Constraint 衝突
                 }
 
-                const updatedRecord = { ...record, ...finalUpdates }
+                const tx = this.db.transaction('records', 'readwrite')
+                const store = tx.objectStore('records')
+                const freshRecord = (await store.get(id)) || record
+                const updatedRecord = { ...freshRecord, ...finalUpdates }
                 await store.put(updatedRecord)
                 await tx.done
 
@@ -1305,11 +1341,11 @@ class DataService {
         }
 
         try {
-            const tx = this.db.transaction('records', 'readwrite')
-            const store = tx.objectStore('records')
+            // 先以只讀交易取得完整紀錄資料，確保於 readwrite 交易外執行 onRecordDeleteBefore hook
+            const readTx = this.db.transaction('records', 'readonly')
+            const recordData = await readTx.objectStore('records').get(id)
+            await readTx.done
 
-            // 在刪除前先取得完整紀錄資料，確保 logChange 能拿到 ledgerId/ledgerUuid
-            const recordData = await store.get(id)
             if (!skipLog && recordData) {
                 const shouldDelete = await this.triggerHook(
                     'onRecordDeleteBefore',
@@ -1318,6 +1354,8 @@ class DataService {
                 if (!shouldDelete) throw new Error('Delete cancelled by plugin')
             }
 
+            const tx = this.db.transaction('records', 'readwrite')
+            const store = tx.objectStore('records')
             await store.delete(id)
             await tx.done
 
@@ -1760,24 +1798,32 @@ class DataService {
             adjustedRecords.push(adjustedRecord)
 
             if (adjustedRecord.type === 'income') {
-                stats.totalIncome += effectiveAmount
-                stats.incomeByCategory[adjustedRecord.category] =
+                stats.totalIncome = roundMoney(
+                    stats.totalIncome + effectiveAmount
+                )
+                stats.incomeByCategory[adjustedRecord.category] = roundMoney(
                     (stats.incomeByCategory[adjustedRecord.category] || 0) +
-                    effectiveAmount
+                        effectiveAmount
+                )
             } else {
-                stats.totalExpense += effectiveAmount
-                stats.expenseByCategory[adjustedRecord.category] =
+                stats.totalExpense = roundMoney(
+                    stats.totalExpense + effectiveAmount
+                )
+                stats.expenseByCategory[adjustedRecord.category] = roundMoney(
                     (stats.expenseByCategory[adjustedRecord.category] || 0) +
-                    effectiveAmount
+                        effectiveAmount
+                )
             }
 
             const date = adjustedRecord.date
             if (!stats.dailyTotals[date]) {
                 stats.dailyTotals[date] = { income: 0, expense: 0 }
             }
-            stats.dailyTotals[date][
+            const dayKey =
                 adjustedRecord.type === 'income' ? 'income' : 'expense'
-            ] += effectiveAmount
+            stats.dailyTotals[date][dayKey] = roundMoney(
+                stats.dailyTotals[date][dayKey] + effectiveAmount
+            )
         })
 
         stats.records = adjustedRecords
@@ -1995,65 +2041,135 @@ class DataService {
 
     // 匯入資料（支援舊版格式與進度回報）
     async importData(file, options = {}) {
-        const { onProgress = null, skipConfirm = false } = options
+        const { onProgress = null, skipConfirm = false } =
+            options && typeof options === 'object' ? options : {}
+        if (this._importing) {
+            throw new Error('資料匯入進行中，請稍候再試')
+        }
+        const runWithLock = this._syncLockRunner
+            ? fn => this._syncLockRunner(fn)
+            : fn => fn()
         return new Promise((resolve, reject) => {
             const reader = new FileReader()
 
             if (onProgress) onProgress(5, '正在讀取備份檔案...')
 
             reader.onload = async event => {
-                let backupSnapshot = null
+                if (this._importing) {
+                    reject(new Error('資料匯入進行中，請稍候再試'))
+                    return
+                }
+                this._importing = true
                 try {
-                    // 確保資料庫連線已就緒
-                    if (!this.db && !this.useLocalStorage) {
-                        await this.init()
-                    }
-                    if (onProgress) onProgress(15, '正在解析資料格式...')
-                    const data = JSON.parse(event.target.result)
-
-                    // 確認是否要覆蓋現有資料（呼叫端已確認時可透過 skipConfirm 跳過）
-                    if (!skipConfirm && (await this.getRecords()).length > 0) {
-                        const confirmed = await customConfirm(
-                            `匯入新資料將會覆蓋所有現有資料 (包含紀錄、帳戶、分類設定)。\n\n確定要繼續嗎？`
-                        )
-                        if (!confirmed) {
-                            resolve({
-                                success: false,
-                                message: '使用者取消操作',
-                            })
-                            return
-                        }
-                    }
-
-                    // --- 建立備份快照（用於錯誤時還原）---
-                    if (onProgress) onProgress(20, '正在建立安全快照...')
-                    try {
-                        backupSnapshot = await this._exportFullBackup()
-                    } catch (e) {
-                        console.warn('建立匯入備份失敗，無法提供 undo 功能:', e)
-                    }
-                    // --- 持久化緊急快照（跨 session 保險）---
-                    // 記憶體快照（backupSnapshot）在「清除舊資料」之後才還原，
-                    // 若期間瀏覽器崩潰 / 頁面關閉，快照一併消失。
-                    // 這裡先寫一份到 localStorage，匯入成功後才刪除；
-                    // 即使中斷，下次開機仍能手動救回。
-                    if (backupSnapshot) {
+                    await runWithLock(async () => {
+                        let backupSnapshot = null
                         try {
-                            localStorage.setItem(
-                                'import_emergency_snapshot',
-                                JSON.stringify(backupSnapshot)
+                            // 確保資料庫連線已就緒
+                            if (!this.db && !this.useLocalStorage) {
+                                await this.init()
+                            }
+                            if (onProgress) onProgress(15, '正在解析資料格式...')
+                            const data = safeJsonParse(event.target.result)
+
+                            // 確認是否要覆蓋現有資料（呼叫端已確認時可透過 skipConfirm 跳過）
+                            if (
+                                !skipConfirm &&
+                                (await this.getRecords()).length > 0
+                            ) {
+                                const confirmed = await customConfirm(
+                                    `匯入新資料將會覆蓋所有現有資料 (包含紀錄、帳戶、分類設定)。\n\n確定要繼續嗎？`
+                                )
+                                if (!confirmed) {
+                                    resolve({
+                                        success: false,
+                                        message: '使用者取消操作',
+                                    })
+                                    return
+                                }
+                            }
+
+                            // --- 建立備份快照（用於錯誤時還原）---
+                            if (onProgress) onProgress(20, '正在建立安全快照...')
+                            backupSnapshot = await this._exportFullBackup()
+                            // --- 持久化緊急快照（跨 session 保險）---
+                            // 記憶體快照（backupSnapshot）在「清除舊資料」之後才還原，
+                            // 若期間瀏覽器崩潰 / 頁面關閉，快照一併消失。
+                            // 這裡先寫一份到 localStorage，匯入成功後才刪除；
+                            // 即使中斷，下次開機仍能手動救回。
+                            if (backupSnapshot) {
+                                try {
+                                    localStorage.setItem(
+                                        'import_emergency_snapshot',
+                                        JSON.stringify(backupSnapshot)
+                                    )
+                                    localStorage.setItem(
+                                        'import_emergency_snapshot_at',
+                                        String(Date.now())
+                                    )
+                                } catch (e) {
+                                    console.warn(
+                                        'localStorage 空間不足，無法建立緊急快照:',
+                                        e
+                                    )
+                                }
+                            }
+
+                            await this._importDataBody(
+                                data,
+                                onProgress,
+                                resolve
                             )
-                            localStorage.setItem(
-                                'import_emergency_snapshot_at',
-                                String(Date.now())
-                            )
-                        } catch (e) {
-                            console.warn(
-                                'localStorage 空間不足，無法建立緊急快照:',
-                                e
-                            )
+                        } catch (error) {
+                            if (
+                                backupSnapshot &&
+                                error.message !== '檔案格式錯誤或損壞'
+                            ) {
+                                console.error(
+                                    '匯入失敗，嘗試從備份還原...',
+                                    error
+                                )
+                                try {
+                                    await this._restoreFromBackup(
+                                        backupSnapshot
+                                    )
+                                    reject(
+                                        new Error(
+                                            `匯入失敗且已自動還原：${error.message}`
+                                        )
+                                    )
+                                } catch (restoreError) {
+                                    console.error(
+                                        '備份還原也失敗了！資料可能已損壞:',
+                                        restoreError
+                                    )
+                                    reject(
+                                        new Error(
+                                            `匯入失敗且無法從備份還原，請手動恢復！原始錯誤：${error.message}`
+                                        )
+                                    )
+                                }
+                            } else {
+                                console.error('解析匯入檔案失敗:', error)
+                                reject(new Error('檔案格式錯誤或損壞'))
+                            }
                         }
-                    }
+                    })
+                } catch (lockErr) {
+                    reject(lockErr)
+                } finally {
+                    this._importing = false
+                }
+            }
+
+            reader.onerror = () => {
+                reject(new Error('讀取檔案失敗'))
+            }
+
+            reader.readAsText(file)
+        })
+    }
+
+    async _importDataBody(data, onProgress, resolve) {
 
                     // --- 清除所有舊資料 ---
                     if (onProgress) onProgress(30, '正在清理現有資料...')
@@ -3058,43 +3174,6 @@ class DataService {
                         success: true,
                         message: `成功匯入 ${validRecords.length} 筆記錄`,
                     })
-                } catch (error) {
-                    if (
-                        backupSnapshot &&
-                        error.message !== '檔案格式錯誤或損壞'
-                    ) {
-                        console.error('匯入失敗，嘗試從備份還原...', error)
-                        try {
-                            await this._restoreFromBackup(backupSnapshot)
-                            reject(
-                                new Error(
-                                    `匯入失敗且已自動還原：${error.message}`
-                                )
-                            )
-                        } catch (restoreError) {
-                            console.error(
-                                '備份還原也失敗了！資料可能已損壞:',
-                                restoreError
-                            )
-                            reject(
-                                new Error(
-                                    `匯入失敗且無法從備份還原，請手動恢復！原始錯誤：${error.message}`
-                                )
-                            )
-                        }
-                    } else {
-                        console.error('解析匯入檔案失敗:', error)
-                        reject(new Error('檔案格式錯誤或損壞'))
-                    }
-                }
-            }
-
-            reader.onerror = () => {
-                reject(new Error('讀取檔案失敗'))
-            }
-
-            reader.readAsText(file)
-        })
     }
 
     // --- 匯入備份/還原方法（用於 importData undo）---
@@ -3132,13 +3211,20 @@ class DataService {
             'settings',
         ]
         for (const storeName of stores) {
-            try {
-                const tx = this.db.transaction(storeName, 'readonly')
-                backup[storeName] = await tx.store.toArray()
-                await tx.done
-            } catch (e) {
-                console.warn(`備份 store ${storeName} 失敗:`, e)
+            if (
+                this.db.objectStoreNames &&
+                typeof this.db.objectStoreNames.contains === 'function' &&
+                !this.db.objectStoreNames.contains(storeName)
+            ) {
+                backup[storeName] = []
+                continue
             }
+            const tx = this.db.transaction(storeName, 'readonly')
+            backup[storeName] =
+                typeof tx.store.getAll === 'function'
+                    ? await tx.store.getAll()
+                    : await tx.store.toArray()
+            await tx.done
         }
         // Also export settings from localStorage
         backup._settings = {}
@@ -3189,33 +3275,33 @@ class DataService {
             'settings',
         ]
         for (const storeName of stores) {
-            try {
-                // Clear existing data
-                const clearTx = this.db.transaction(storeName, 'readwrite')
-                await clearTx.store.clear()
-                await clearTx.done
+            if (
+                this.db.objectStoreNames &&
+                typeof this.db.objectStoreNames.contains === 'function' &&
+                !this.db.objectStoreNames.contains(storeName)
+            ) {
+                continue
+            }
+            // Clear existing data
+            const clearTx = this.db.transaction(storeName, 'readwrite')
+            await clearTx.store.clear()
+            await clearTx.done
 
-                // Restore backed up data
-                if (backup[storeName] && backup[storeName].length > 0) {
-                    const restoreTx = this.db.transaction(
-                        storeName,
-                        'readwrite'
-                    )
-                    for (const item of backup[storeName]) {
-                        // 全部 store 一律使用 put 保留原始 id：
-                        // 還原前先 clear 過整個 store，所以 put 原始 id
-                        // 不會衝突；保留 id 才能維持外鍵完整
-                        // （records.accountId / records.debtId /
-                        //  amortizations.accountId 等都指向原主鍵）。
-                        // 舊版 delete item.id + add 會讓所有 store 拿到
-                        // 新自增 ID，外鍵全部斷裂 → 還原「成功」後
-                        // 所有紀錄 filter 不到帳本/帳戶 → 看似資料全消失。
-                        await restoreTx.store.put(item)
-                    }
-                    await restoreTx.done
+            // Restore backed up data
+            if (backup[storeName] && backup[storeName].length > 0) {
+                const restoreTx = this.db.transaction(
+                    storeName,
+                    'readwrite'
+                )
+                for (const item of backup[storeName]) {
+                    // 全部 store 一律使用 put 保留原始 id：
+                    // 還原前先 clear 過整個 store，所以 put 原始 id
+                    // 不會衝突；保留 id 才能維持外鍵完整
+                    // （records.accountId / records.debtId /
+                    //  amortizations.accountId 等都指向原主鍵）。
+                    await restoreTx.store.put(item)
                 }
-            } catch (e) {
-                console.warn(`還原 store ${storeName} 失敗:`, e)
+                await restoreTx.done
             }
         }
 
@@ -5825,8 +5911,21 @@ unbilledStartDate = new Date(lastStatementEndDate)
 
     /**
      * 執行信用卡的自動扣款（於繳款日當天或之後自動還款，不計入生活支出但調整帳戶餘額以達平帳）
+     * 內建 single-flight 合併鎖，防止開機/切回前景/刪除還款重疊呼叫造成重複扣款。
      */
     async autoPayCreditStatements() {
+        if (this._autoPayPromise) {
+            return this._autoPayPromise
+        }
+        this._autoPayPromise = this._autoPayCreditStatementsImpl().finally(
+            () => {
+                this._autoPayPromise = null
+            }
+        )
+        return this._autoPayPromise
+    }
+
+    async _autoPayCreditStatementsImpl() {
         const accounts = await this.getAccounts({ allLedgers: true })
         const creditCards = accounts.filter(
             a => a.type === 'credit_card' && a.autoPayEnabled
@@ -5895,22 +5994,29 @@ unbilledStartDate = new Date(lastStatementEndDate)
                         'accountId',
                         card.id
                     )
-                    const paidForPeriod = allCardRecords
-                        .filter(r => isCardFeePaymentRecord(r, stmt.period))
-                        .reduce((sum, r) => sum + (Number(r.amount) || 0), 0)
+                    const paidForPeriod = roundMoney(
+                        allCardRecords
+                            .filter(r => isCardFeePaymentRecord(r, stmt.period))
+                            .reduce((sum, r) => sum + (Number(r.amount) || 0), 0)
+                    )
 
                     // partial 帳單只扣「帳單額 − 已繳額」剩額，防止對同一帳單重複全額扣款
                     const effectivePaid = Math.max(
-                        stmt.status === 'partial' ? stmt.paidAmount || 0 : 0,
+                        stmt.status === 'partial'
+                            ? roundMoney(stmt.paidAmount || 0)
+                            : 0,
                         paidForPeriod
                     )
-                    const amountToPay = Math.max(0, stmt.amount - effectivePaid)
+                    const amountToPay = Math.max(
+                        0,
+                        roundMoney(stmt.amount - effectivePaid)
+                    )
 
                     if (
                         amountToPay <= 0 ||
                         (stmt.status === 'unpaid' && paidForPeriod > 0) ||
                         (stmt.status === 'partial' &&
-                            paidForPeriod >= stmt.amount)
+                            paidForPeriod >= roundMoney(stmt.amount))
                     ) {
                         await this.updateCreditStatement(stmt.id, {
                             status: 'paid',
@@ -6117,9 +6223,11 @@ unbilledStartDate = new Date(lastStatementEndDate)
             )
 
             // 4. 計算出帳日後所有的累計還款總額（沖銷可用池 pool）
-            const totalRepaid = repaymentRecords.reduce(
-                (sum, r) => sum + r.amount,
-                0
+            const totalRepaid = roundMoney(
+                repaymentRecords.reduce(
+                    (sum, r) => sum + (Number(r.amount) || 0),
+                    0
+                )
             )
             let pool = totalRepaid
 
@@ -6134,8 +6242,9 @@ unbilledStartDate = new Date(lastStatementEndDate)
             //    注意：partial 的既有 paidAmount 本就由同一視窗推導，故以「帳單
             //    全額」而非「剩額」消耗 pool，否則會把舊分配重複計入下一期。
             for (const stmt of openStatements) {
-                if (pool >= stmt.amount) {
-                    pool -= stmt.amount
+                const stmtAmount = roundMoney(stmt.amount)
+                if (pool >= stmtAmount) {
+                    pool = roundMoney(pool - stmtAmount)
                     await this.updateCreditStatement(stmt.id, {
                         status: 'paid',
                         paidAmount: stmt.amount,
@@ -6145,7 +6254,6 @@ unbilledStartDate = new Date(lastStatementEndDate)
                         status: 'partial',
                         paidAmount: pool,
                     })
-                    pool = 0
                     break
                 } else {
                     break
@@ -6486,219 +6594,247 @@ unbilledStartDate = new Date(lastStatementEndDate)
     }
 
     async settleGroup(groupId, settleAmount, accountId, date, _note) {
-        try {
-            const meta = await this.getGroupMeta(groupId)
-            if (!meta) throw new Error('Group not found')
+        return this._withSettlementLock(async () => {
+            try {
+                const meta = await this.getGroupMeta(groupId)
+                if (!meta) throw new Error('Group not found')
 
-            const groupRecords = await this.getGroupRecords(groupId)
-            const allDebts = await this.getDebts({ allLedgers: true })
-            const debtsMap = new Map(allDebts.map(d => [d.id, d]))
+                const groupRecords = await this.getGroupRecords(groupId)
+                const allDebts = await this.getDebts({ allLedgers: true })
+                const debtsMap = new Map(allDebts.map(d => [d.id, d]))
 
-            const _currentDate = date || formatDateToString(new Date())
+                const _currentDate = date || formatDateToString(new Date())
 
-            // 逐筆清查群組內未結清的紀錄與欠款
-            for (const r of groupRecords) {
-                if (r.groupStatus !== 'settled') {
-                    if (r.debtId) {
-                        const debt = debtsMap.get(r.debtId)
-                        if (debt && !debt.settled && debt.remainingAmount > 0) {
-                            await this.settleDebt(
-                                debt.id,
-                                debt.remainingAmount,
-                                {
-                                    accountId: accountId || null,
-                                    forceCreate: true,
-                                }
-                            )
+                // 逐筆清查群組內未結清的紀錄與欠款
+                for (const r of groupRecords) {
+                    if (r.groupStatus !== 'settled') {
+                        if (r.debtId) {
+                            const debt = debtsMap.get(r.debtId)
+                            if (
+                                debt &&
+                                !debt.settled &&
+                                roundMoney(debt.remainingAmount) > 0
+                            ) {
+                                await this._settleDebtUnlocked(
+                                    debt.id,
+                                    debt.remainingAmount,
+                                    {
+                                        accountId: accountId || null,
+                                        forceCreate: true,
+                                    }
+                                )
+                            }
                         }
+                        await this.updateRecord(r.id, {
+                            groupStatus: 'settled',
+                        })
                     }
-                    await this.updateRecord(r.id, { groupStatus: 'settled' })
                 }
+
+                // 標記群組結清
+                await this.saveGroupMeta(
+                    { ...meta, settled: true, settledAt: Date.now() },
+                    true
+                )
+
+                return { meta }
+            } catch (e) {
+                console.error('Failed to settle group:', e)
+                throw e
             }
-
-            // 標記群組結清
-            await this.saveGroupMeta(
-                { ...meta, settled: true, settledAt: Date.now() },
-                true
-            )
-
-            return { meta }
-        } catch (e) {
-            console.error('Failed to settle group:', e)
-            throw e
-        }
+        })
     }
 
     async partialSettleGroup(
         groupId,
         amount,
         accountId,
-date,
+        date,
         note,
         direction = null
     ) {
-        try {
-            const meta = await this.getGroupMeta(groupId)
-            if (!meta) throw new Error('Group not found')
+        return this._withSettlementLock(async () => {
+            try {
+                const meta = await this.getGroupMeta(groupId)
+                if (!meta) throw new Error('Group not found')
 
-            // M01: 金額驗證
-            if (
-                amount === null ||
-                amount === undefined ||
-                typeof amount !== 'number' ||
-                !isFinite(amount) ||
-                amount <= 0
-            ) {
-                throw new Error(`部分退款金額無效: ${amount}`)
-            }
-
-            const groupRecords = await this.getGroupRecords(groupId)
-            const allDebts = await this.getDebts({ allLedgers: true })
-            const debtsMap = new Map(allDebts.map(d => [String(d.id), d]))
-
-            // 決定結清方向：顯式指定優先，若無則依群組未結清淨額推斷（向後相容）
-            let targetDirection = direction
-            if (
-                targetDirection !== 'receivable' &&
-                targetDirection !== 'payable'
-            ) {
-                const { netAmount, totalReceivable, totalPayable } =
-                    this._calculateGroupNet(groupRecords, allDebts)
-                if (netAmount > 0) {
-                    targetDirection = 'receivable'
-                } else if (netAmount < 0) {
-                    targetDirection = 'payable'
-                } else {
-                    targetDirection =
-                        totalReceivable > 0
-                            ? 'receivable'
-                            : totalPayable > 0
-                              ? 'payable'
-                              : 'receivable'
+                // M01: 金額驗證
+                if (
+                    amount === null ||
+                    amount === undefined ||
+                    typeof amount !== 'number' ||
+                    !isFinite(amount) ||
+                    amount <= 0
+                ) {
+                    throw new Error(`部分退款金額無效: ${amount}`)
                 }
-            }
 
-            // 僅篩選同方向且未結清的欠款紀錄，對向欠款分毫不動
-            const candidates = []
-            for (const r of groupRecords) {
-                if (r.groupStatus !== 'settled' && r.debtId) {
-                    const debt = debtsMap.get(String(r.debtId))
-                    if (
-                        debt &&
-                        !debt.settled &&
-                        (debt.remainingAmount > 0 ||
-                            (debt.remainingAmount === undefined &&
-                                debt.amount > 0))
-                    ) {
-                        if (debt.type === targetDirection) {
-                            candidates.push({ record: r, debt })
+                const groupRecords = await this.getGroupRecords(groupId)
+                const allDebts = await this.getDebts({ allLedgers: true })
+                const debtsMap = new Map(allDebts.map(d => [String(d.id), d]))
+
+                // 決定結清方向：顯式指定優先，若無則依群組未結清淨額推斷（向後相容）
+                let targetDirection = direction
+                if (
+                    targetDirection !== 'receivable' &&
+                    targetDirection !== 'payable'
+                ) {
+                    const { netAmount, totalReceivable, totalPayable } =
+                        this._calculateGroupNet(groupRecords, allDebts)
+                    if (netAmount > 0) {
+                        targetDirection = 'receivable'
+                    } else if (netAmount < 0) {
+                        targetDirection = 'payable'
+                    } else {
+                        targetDirection =
+                            totalReceivable > 0
+                                ? 'receivable'
+                                : totalPayable > 0
+                                  ? 'payable'
+                                  : 'receivable'
+                    }
+                }
+
+                // 僅篩選同方向且未結清的欠款紀錄，對向欠款分毫不動
+                const candidates = []
+                for (const r of groupRecords) {
+                    if (r.groupStatus !== 'settled' && r.debtId) {
+                        const debt = debtsMap.get(String(r.debtId))
+                        if (
+                            debt &&
+                            !debt.settled &&
+                            (roundMoney(debt.remainingAmount) > 0 ||
+                                (debt.remainingAmount === undefined &&
+                                    roundMoney(debt.amount) > 0))
+                        ) {
+                            if (debt.type === targetDirection) {
+                                candidates.push({ record: r, debt })
+                            }
                         }
                     }
                 }
-            }
 
-            // 確定性 FIFO 排序：日期升序 → id 升序，同輸入必得同結果、擺脫 DB 落庫物理順序影響
-            candidates.sort((a, b) => {
-                const dateA = a.record.date || ''
-                const dateB = b.record.date || ''
-                if (dateA !== dateB) return dateA.localeCompare(dateB)
-                return (Number(a.record.id) || 0) - (Number(b.record.id) || 0)
-            })
-
-            let remainingPaymentToDistribute = amount
-            let appliedAmount = 0
-
-            for (const { record: r, debt } of candidates) {
-                if (remainingPaymentToDistribute <= 0) break
-                const currentRemaining =
-                    debt.remainingAmount !== undefined
-                        ? debt.remainingAmount
-                        : debt.amount
-                if (currentRemaining <= 0) continue
-
-                const payAmt = Math.min(
-                    remainingPaymentToDistribute,
-                    currentRemaining
-                )
-                await this.settleDebt(debt.id, payAmt, {
-                    accountId: accountId || null,
-                    forceCreate: true,
+                // 確定性 FIFO 排序：日期升序 → id 升序，同輸入必得同結果、擺脫 DB 落庫物理順序影響
+                candidates.sort((a, b) => {
+                    const dateA = a.record.date || ''
+                    const dateB = b.record.date || ''
+                    if (dateA !== dateB) return dateA.localeCompare(dateB)
+                    return (
+                        (Number(a.record.id) || 0) - (Number(b.record.id) || 0)
+                    )
                 })
-                remainingPaymentToDistribute -= payAmt
-                appliedAmount += payAmt
 
-                if (payAmt >= currentRemaining) {
-                    await this.updateRecord(r.id, { groupStatus: 'settled' })
-                }
-            }
+                let remainingPaymentToDistribute = roundMoney(amount)
+                let appliedAmount = 0
 
-            // 檢查是否全數完成
-            const remainingRecords = await this.getGroupRecords(groupId)
-            const activeCount = remainingRecords.filter(
-                r => r.groupStatus !== 'settled'
-            ).length
-            if (activeCount === 0) {
-                await this.saveGroupMeta(
-                    { ...meta, settled: true, settledAt: Date.now() },
-                    true
-                )
-            }
+                for (const { record: r, debt } of candidates) {
+                    if (remainingPaymentToDistribute <= 0) break
+                    const currentRemaining = roundMoney(
+                        debt.remainingAmount !== undefined
+                            ? debt.remainingAmount
+                            : debt.amount
+                    )
+                    if (currentRemaining <= 0) continue
 
-            // 回傳擴充物件：回報實際沖銷與剩餘金額，且多餘剩額絕不退灌對向欠款
-            return {
-                amount,
-                direction: targetDirection,
-                applied: appliedAmount,
-                remaining: remainingPaymentToDistribute,
-            }
-        } catch (e) {
-            console.error('Failed to partial settle group:', e)
-            throw e
-        }
-    }
-
-    async settleGroupRecord(recordId, accountId, _date, _note) {
-        try {
-            const records = await this.getRecords({ allLedgers: true })
-            const targetRecord = records.find(r => r.id === recordId)
-            if (!targetRecord) throw new Error('Record not found')
-            if (!targetRecord.groupId)
-                throw new Error('Record does not belong to any group')
-            if (targetRecord.groupStatus === 'settled')
-                throw new Error('Record already settled')
-
-            if (targetRecord.debtId) {
-                const debt = await this.getDebt(targetRecord.debtId)
-                if (debt && !debt.settled && debt.remainingAmount > 0) {
-                    await this.settleDebt(debt.id, debt.remainingAmount, {
+                    const payAmt = roundMoney(
+                        Math.min(remainingPaymentToDistribute, currentRemaining)
+                    )
+                    await this._settleDebtUnlocked(debt.id, payAmt, {
                         accountId: accountId || null,
                         forceCreate: true,
                     })
+                    remainingPaymentToDistribute = roundMoney(
+                        remainingPaymentToDistribute - payAmt
+                    )
+                    appliedAmount = roundMoney(appliedAmount + payAmt)
+
+                    if (payAmt >= currentRemaining) {
+                        await this.updateRecord(r.id, {
+                            groupStatus: 'settled',
+                        })
+                    }
                 }
-            }
 
-            await this.updateRecord(targetRecord.id, { groupStatus: 'settled' })
-
-            const groupRecords = await this.getGroupRecords(
-                targetRecord.groupId
-            )
-            const remainingActive = groupRecords.filter(
-                r => r.groupStatus !== 'settled'
-            )
-
-            if (remainingActive.length === 0) {
-                const meta = await this.getGroupMeta(targetRecord.groupId)
-                if (meta && !meta.settled) {
+                // 檢查是否全數完成
+                const remainingRecords = await this.getGroupRecords(groupId)
+                const activeCount = remainingRecords.filter(
+                    r => r.groupStatus !== 'settled'
+                ).length
+                if (activeCount === 0) {
                     await this.saveGroupMeta(
                         { ...meta, settled: true, settledAt: Date.now() },
                         true
                     )
                 }
+
+                // 回傳擴充物件：回報實際沖銷與剩餘金額，且多餘剩額絕不退灌對向欠款
+                return {
+                    amount,
+                    direction: targetDirection,
+                    applied: appliedAmount,
+                    remaining: remainingPaymentToDistribute,
+                }
+            } catch (e) {
+                console.error('Failed to partial settle group:', e)
+                throw e
             }
-        } catch (e) {
-            console.error('Failed to settle group record:', e)
-            throw e
-        }
+        })
+    }
+
+    async settleGroupRecord(recordId, accountId, _date, _note) {
+        return this._withSettlementLock(async () => {
+            try {
+                const records = await this.getRecords({ allLedgers: true })
+                const targetRecord = records.find(r => r.id === recordId)
+                if (!targetRecord) throw new Error('Record not found')
+                if (!targetRecord.groupId)
+                    throw new Error('Record does not belong to any group')
+                if (targetRecord.groupStatus === 'settled')
+                    throw new Error('Record already settled')
+
+                if (targetRecord.debtId) {
+                    const debt = await this.getDebt(targetRecord.debtId)
+                    if (
+                        debt &&
+                        !debt.settled &&
+                        roundMoney(debt.remainingAmount) > 0
+                    ) {
+                        await this._settleDebtUnlocked(
+                            debt.id,
+                            debt.remainingAmount,
+                            {
+                                accountId: accountId || null,
+                                forceCreate: true,
+                            }
+                        )
+                    }
+                }
+
+                await this.updateRecord(targetRecord.id, {
+                    groupStatus: 'settled',
+                })
+
+                const groupRecords = await this.getGroupRecords(
+                    targetRecord.groupId
+                )
+                const remainingActive = groupRecords.filter(
+                    r => r.groupStatus !== 'settled'
+                )
+
+                if (remainingActive.length === 0) {
+                    const meta = await this.getGroupMeta(targetRecord.groupId)
+                    if (meta && !meta.settled) {
+                        await this.saveGroupMeta(
+                            { ...meta, settled: true, settledAt: Date.now() },
+                            true
+                        )
+                    }
+                }
+            } catch (e) {
+                console.error('Failed to settle group record:', e)
+                throw e
+            }
+        })
     }
 
     /**
@@ -7344,6 +7480,16 @@ date,
     }
 
     async settleDebt(id, paymentAmount = null, accountIdOrOptions = null) {
+        return this._withSettlementLock(() =>
+            this._settleDebtUnlocked(id, paymentAmount, accountIdOrOptions)
+        )
+    }
+
+    async _settleDebtUnlocked(
+        id,
+        paymentAmount = null,
+        accountIdOrOptions = null
+    ) {
         try {
             const debt = await this.getDebt(id)
             if (!debt) throw new Error('Debt not found')
@@ -7363,9 +7509,21 @@ date,
                 accountId = accountIdOrOptions || null
             }
 
-            // Determine payment amount (full or partial)
-            const amount = paymentAmount || debt.remainingAmount
-            const newRemainingAmount = debt.remainingAmount - amount
+            // Determine payment amount (full when null/undefined; strictly validate explicit numbers)
+            let amount
+            if (paymentAmount === null || paymentAmount === undefined) {
+                amount = roundMoney(debt.remainingAmount)
+            } else {
+                const numericPayment = Number(paymentAmount)
+                if (!Number.isFinite(numericPayment) || numericPayment <= 0) {
+                    throw new Error(`還款金額無效: ${paymentAmount}`)
+                }
+                amount = roundMoney(numericPayment)
+            }
+            if (!Number.isFinite(amount) || amount <= 0) {
+                throw new Error(`還款金額無效: ${amount}`)
+            }
+            const newRemainingAmount = roundMoney(debt.remainingAmount - amount)
             const isFullySettled = newRemainingAmount <= 0
 
             // 原始欠款紀錄所屬帳戶（用於判斷是否強制建立還款明細）
@@ -7730,6 +7888,11 @@ for (const accounts of accountMap.values()) {
     setActiveLedger(ledgerId) {
         this.activeLedgerId = ledgerId
         localStorage.setItem('activeLedgerId', String(ledgerId))
+        if (this.db && !this.useLocalStorage) {
+            this.saveSetting({ key: 'activeLedgerId', value: ledgerId }).catch(
+                () => {}
+            )
+        }
     }
 
     /**

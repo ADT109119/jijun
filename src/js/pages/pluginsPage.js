@@ -169,9 +169,22 @@ export class PluginsPage {
                             btn.disabled = true
                             btn.textContent = '下載中...'
                             try {
+                                const pluginUrl = btn.dataset.url || ''
+                                if (
+                                    !/^plugins\/[a-zA-Z0-9._-]+\.plugin\.js$/.test(
+                                        pluginUrl
+                                    )
+                                ) {
+                                    throw new Error('不合法的插件路徑')
+                                }
                                 const response = await fetch(
-                                    getStoreUrl(`${btn.dataset.url}?t=${Date.now()}`)
+                                    getStoreUrl(`${pluginUrl}?t=${Date.now()}`)
                                 )
+                                if (!response.ok) {
+                                    throw new Error(
+                                        `下載失敗 (${response.status})`
+                                    )
+                                }
                                 const script = await response.text()
                                 const file = new File([script], 'plugin.js', {
                                     type: 'text/javascript',

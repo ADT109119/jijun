@@ -74,19 +74,39 @@ export async function verifyPin(pin, pinHash) {
     }
     const [, N, r, p, saltB64, keyB64] = parts
     try {
+        const nNum = Number(N)
+        const rNum = Number(r)
+        const pNum = Number(p)
+        if (
+            !Number.isInteger(nNum) ||
+            nNum < 2 ||
+            (nNum & (nNum - 1)) !== 0 ||
+            !Number.isInteger(rNum) ||
+            rNum < 1 ||
+            !Number.isInteger(pNum) ||
+            pNum < 1
+        ) {
+            return { ok: false, needsUpgrade: false }
+        }
+        const salt = Buffer.from(saltB64, 'base64')
         const expected = Buffer.from(keyB64, 'base64')
-        const key = await scryptAsync(pin, Buffer.from(saltB64, 'base64'), expected.length, {
-            N: Number(N),
-            r: Number(r),
-            p: Number(p),
+        // 嚴格檢查鹽值與金鑰長度：若 expected.length === 0，scryptSync(..., 0) + timingSafeEqual 會誤判為 true
+        if (salt.length < 8 || expected.length !== KEY_LEN) {
+            return { ok: false, needsUpgrade: false }
+        }
+        const key = await scryptAsync(pin, salt, expected.length, {
+            N: nNum,
+            r: rNum,
+            p: pNum,
             maxmem: SCRYPT_MAXMEM,
         })
         const ok = key.length === expected.length && timingSafeEqual(key, expected)
-        // 參數低於現行標準 → 一併升級
+        // 參數低於現行標準 → 僅在驗證成功時標記升級
         const needsUpgrade =
-            Number(N) < SCRYPT_PARAMS.N ||
-            Number(r) < SCRYPT_PARAMS.r ||
-            Number(p) < SCRYPT_PARAMS.p
+            ok &&
+            (nNum < SCRYPT_PARAMS.N ||
+                rNum < SCRYPT_PARAMS.r ||
+                pNum < SCRYPT_PARAMS.p)
         return { ok, needsUpgrade }
     } catch (_) {
         return { ok: false, needsUpgrade: false }
@@ -251,6 +271,14 @@ export const memberAddLimiter = new RateLimiter({
     maxLockMs: 10 * 60_000,
 })
 
+/** OAuth Proxy 端點限速器：每 IP 每分鐘 30 次失敗/突發上限，防止濫用換證端點。 */
+export const oauthLimiter = new RateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    lockMs: 60_000,
+    maxLockMs: 5 * 60_000,
+})
+
 /**
  * 檢查 IP 是否為本機迴環或內部私有網路網段（反代伺服器來源）。
  * @param {string} ip
@@ -309,4 +337,5 @@ export function resetLimitersForTests() {
     accountLoginLimiter._m.clear()
     ipLoginLimiter._m.clear()
     memberAddLimiter._m.clear()
+    oauthLimiter._m.clear()
 }

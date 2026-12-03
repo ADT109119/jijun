@@ -128,11 +128,10 @@ export function getHistoricalDataset(datasetId = DEFAULT_HISTORICAL_DATASET_ID) 
         datasetId === null || datasetId === undefined || datasetId === ''
             ? DEFAULT_HISTORICAL_DATASET_ID
             : String(datasetId)
-    const ds = HISTORICAL_RETURN_DATASETS[id]
-    if (!ds) {
+    if (!Object.prototype.hasOwnProperty.call(HISTORICAL_RETURN_DATASETS, id)) {
         throw new Error(`不支援的歷史報酬資料集：${String(datasetId)}`)
     }
-    return ds
+    return HISTORICAL_RETURN_DATASETS[id]
 }
 
 /** 預設歷史報酬序列（台灣加權股價報酬指數 IR0001） */

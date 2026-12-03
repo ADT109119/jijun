@@ -15,10 +15,16 @@
  *   ALLOWED_ORIGINS — 逗號分隔允許的 CORS origin 列表
  */
 
-import { jsonResponse, getCorsHeaders, SECURITY_HEADERS } from './http.js'
+import {
+    jsonResponse,
+    getCorsHeaders,
+    getSecurityHeaders,
+    SECURITY_HEADERS,
+} from './http.js'
+import { oauthLimiter, clientIp } from './auth.js'
 
 // re-export 供既有匯入者使用
-export { jsonResponse, getCorsHeaders, SECURITY_HEADERS }
+export { jsonResponse, getCorsHeaders, getSecurityHeaders, SECURITY_HEADERS }
 
 // ──────────────────────────────────────────────
 // Route Handlers
@@ -54,17 +60,55 @@ async function handleTokenExchange(request, env, corsHeaders) {
             corsHeaders
         )
     }
+    const ipKey = `oauth_token|${clientIp(request)}`
+    const blocked = oauthLimiter.check(ipKey)
+    if (blocked) {
+        return jsonResponse(
+            { error: 'Too many requests. Try again later.' },
+            429,
+            corsHeaders,
+            { 'Retry-After': String(blocked.retryAfterSec) }
+        )
+    }
+
+    let body
     try {
-        const { code, redirect_uri } = await request.json()
+        body = await request.json()
+    } catch (_) {
+        oauthLimiter.recordFailure(ipKey)
+        return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders)
+    }
 
-        if (!code) {
-            return jsonResponse(
-                { error: 'Missing authorization code' },
-                400,
-                corsHeaders
-            )
-        }
+    if (!body || typeof body !== 'object') {
+        oauthLimiter.recordFailure(ipKey)
+        return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders)
+    }
 
+    const { code, redirect_uri } = body
+
+    if (typeof code !== 'string' || code.trim().length === 0) {
+        oauthLimiter.recordFailure(ipKey)
+        return jsonResponse(
+            { error: 'Missing authorization code' },
+            400,
+            corsHeaders
+        )
+    }
+
+    if (
+        redirect_uri !== undefined &&
+        redirect_uri !== null &&
+        (typeof redirect_uri !== 'string' || redirect_uri.trim().length === 0)
+    ) {
+        oauthLimiter.recordFailure(ipKey)
+        return jsonResponse(
+            { error: 'Invalid redirect_uri' },
+            400,
+            corsHeaders
+        )
+    }
+
+    try {
         const tokenResponse = await fetch(
             'https://oauth2.googleapis.com/token',
             {
@@ -73,18 +117,29 @@ async function handleTokenExchange(request, env, corsHeaders) {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
                 body: new URLSearchParams({
-                    code,
+                    code: code.trim(),
                     client_id: env.GOOGLE_CLIENT_ID,
                     client_secret: env.GOOGLE_CLIENT_SECRET,
-                    redirect_uri: redirect_uri || 'postmessage',
+                    redirect_uri: redirect_uri ? redirect_uri.trim() : 'postmessage',
                     grant_type: 'authorization_code',
                 }),
             }
         )
 
-        const data = await tokenResponse.json()
+        let data
+        try {
+            data = await tokenResponse.json()
+        } catch (_) {
+            oauthLimiter.recordFailure(ipKey)
+            return jsonResponse(
+                { error: 'Upstream OAuth provider returned invalid response' },
+                502,
+                corsHeaders
+            )
+        }
 
         if (!tokenResponse.ok) {
+            oauthLimiter.recordFailure(ipKey)
             return jsonResponse(
                 { error: 'Token exchange failed', details: data },
                 tokenResponse.status,
@@ -94,11 +149,8 @@ async function handleTokenExchange(request, env, corsHeaders) {
 
         return jsonResponse(data, 200, corsHeaders)
     } catch (err) {
-        return jsonResponse(
-            { error: 'Internal error', message: err.message },
-            500,
-            corsHeaders
-        )
+        console.error('[OAuth] handleTokenExchange error:', err)
+        return jsonResponse({ error: 'Internal error' }, 500, corsHeaders)
     }
 }
 
@@ -120,17 +172,45 @@ async function handleTokenRefresh(request, env, corsHeaders) {
             corsHeaders
         )
     }
+    const ipKey = `oauth_refresh|${clientIp(request)}`
+    const blocked = oauthLimiter.check(ipKey)
+    if (blocked) {
+        return jsonResponse(
+            { error: 'Too many requests. Try again later.' },
+            429,
+            corsHeaders,
+            { 'Retry-After': String(blocked.retryAfterSec) }
+        )
+    }
+
+    let body
     try {
-        const { refresh_token } = await request.json()
+        body = await request.json()
+    } catch (_) {
+        oauthLimiter.recordFailure(ipKey)
+        return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders)
+    }
 
-        if (!refresh_token) {
-            return jsonResponse(
-                { error: 'Missing refresh_token' },
-                400,
-                corsHeaders
-            )
-        }
+    if (!body || typeof body !== 'object') {
+        oauthLimiter.recordFailure(ipKey)
+        return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders)
+    }
 
+    const { refresh_token } = body
+
+    if (
+        typeof refresh_token !== 'string' ||
+        refresh_token.trim().length === 0
+    ) {
+        oauthLimiter.recordFailure(ipKey)
+        return jsonResponse(
+            { error: 'Missing refresh_token' },
+            400,
+            corsHeaders
+        )
+    }
+
+    try {
         const tokenResponse = await fetch(
             'https://oauth2.googleapis.com/token',
             {
@@ -139,7 +219,7 @@ async function handleTokenRefresh(request, env, corsHeaders) {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
                 body: new URLSearchParams({
-                    refresh_token,
+                    refresh_token: refresh_token.trim(),
                     client_id: env.GOOGLE_CLIENT_ID,
                     client_secret: env.GOOGLE_CLIENT_SECRET,
                     grant_type: 'refresh_token',
@@ -147,9 +227,20 @@ async function handleTokenRefresh(request, env, corsHeaders) {
             }
         )
 
-        const data = await tokenResponse.json()
+        let data
+        try {
+            data = await tokenResponse.json()
+        } catch (_) {
+            oauthLimiter.recordFailure(ipKey)
+            return jsonResponse(
+                { error: 'Upstream OAuth provider returned invalid response' },
+                502,
+                corsHeaders
+            )
+        }
 
         if (!tokenResponse.ok) {
+            oauthLimiter.recordFailure(ipKey)
             return jsonResponse(
                 { error: 'Token refresh failed', details: data },
                 tokenResponse.status,
@@ -159,11 +250,8 @@ async function handleTokenRefresh(request, env, corsHeaders) {
 
         return jsonResponse(data, 200, corsHeaders)
     } catch (err) {
-        return jsonResponse(
-            { error: 'Internal error', message: err.message },
-            500,
-            corsHeaders
-        )
+        console.error('[OAuth] handleTokenRefresh error:', err)
+        return jsonResponse({ error: 'Internal error' }, 500, corsHeaders)
     }
 }
 
@@ -213,7 +301,7 @@ export async function handleRequest(request, env, ctx = null) {
             status: 204,
             headers: {
                 ...Object.fromEntries(corsHeaders.entries()),
-                ...SECURITY_HEADERS,
+                ...getSecurityHeaders(),
             },
         })
     }

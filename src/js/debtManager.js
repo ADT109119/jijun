@@ -7,6 +7,7 @@ import {
     customConfirm,
     customAlert,
     escapeHTML,
+    roundMoney,
     getSafeIconClass,
     getSafeBgColorStyle,
 } from './utils.js'
@@ -132,12 +133,32 @@ export class DebtManager {
     `
 
         this.setupEventListeners()
-        await this.updateSummaryCards()
-        await this.loadDebtList()
+        await this._refreshSummaryAndList()
+    }
+
+    // 單次預取共用快照，供摘要卡與欠款列表重用，消除重複全表讀取
+    async _refreshSummaryAndList() {
+        const [allDebtsAllLedgers, allRecords, contacts, allGroups] =
+            await Promise.all([
+                this.dataService.getDebts({ allLedgers: true }),
+                this.dataService.getRecords(),
+                this.dataService.getContacts(),
+                typeof this.dataService.getGroups === 'function'
+                    ? this.dataService.getGroups().catch(() => [])
+                    : Promise.resolve([]),
+            ])
+        const prefetched = {
+            allDebtsAllLedgers,
+            allRecords,
+            contacts,
+            allGroups,
+        }
+        await this.updateSummaryCards(prefetched)
+        await this.loadDebtList(prefetched)
     }
 
     // Update summary cards based on current contact filter
-    async updateSummaryCards() {
+    async updateSummaryCards(prefetched = null) {
         if (!this.container) return
         const container = this.container.querySelector(
             '#summary-cards-container'
@@ -148,11 +169,14 @@ export class DebtManager {
         // 保持一致。群組欠款無 ledgerId，限當前帳本會被過濾掉 → 群組欠款從
         // 個人卡與群組卡同時消失；多帳本時上下金額也不一致（agy M1）。
         // v2.1.8.0 起群組欠款一律計入統計（不再過濾），與雲端修復語意對齊。
-        const allDebts = await this.dataService.getDebts({
-            allLedgers: true,
-            settled: false,
-        })
-        const allRecords = await this.dataService.getRecords()
+        const allDebts = prefetched?.allDebtsAllLedgers
+            ? prefetched.allDebtsAllLedgers.filter(d => !d.settled)
+            : await this.dataService.getDebts({
+                  allLedgers: true,
+                  settled: false,
+              })
+        const allRecords =
+            prefetched?.allRecords || (await this.dataService.getRecords())
         const recordsMap = new Map(allRecords.map(r => [r.id, r]))
 
         let filteredDebts = allDebts
@@ -175,7 +199,8 @@ export class DebtManager {
             }
         })
 
-        const contacts = await this.dataService.getContacts()
+        const contacts =
+            prefetched?.contacts || (await this.dataService.getContacts())
         const selectedContact = this.currentContactFilter
             ? contacts.find(c => c.id === this.currentContactFilter)?.name ||
               '聯絡人'
@@ -184,7 +209,8 @@ export class DebtManager {
         // Load group summary (filtered by contact if contact filter is active)
         let groupCardHtml = ''
         try {
-            const groups = await this.dataService.getGroups()
+            const groups =
+                prefetched?.allGroups || (await this.dataService.getGroups())
             let unsettledGroups = groups.filter(
                 g => !g.settled && g.netAmount !== 0
             )
@@ -251,13 +277,16 @@ export class DebtManager {
             console.warn('Failed to load group summary:', e)
         }
 
+        const safeSelectedContact = selectedContact
+            ? escapeHTML(selectedContact)
+            : ''
         container.innerHTML = `
       <div class="bg-wabi-income/10 rounded-xl p-4 text-center border border-wabi-income/20">
-        <p class="text-sm text-wabi-income font-medium">${selectedContact ? '應收 ' + selectedContact : '總應收 (待收)'}</p>
+        <p class="text-sm text-wabi-income font-medium">${safeSelectedContact ? '應收 ' + safeSelectedContact : '總應收 (待收)'}</p>
         <p class="text-2xl font-bold text-wabi-income">${formatCurrency(totalReceivable)}</p>
       </div>
       <div class="bg-wabi-expense/10 rounded-xl p-4 text-center border border-wabi-expense/20">
-        <p class="text-sm text-wabi-expense font-medium">${selectedContact ? '應付 ' + selectedContact : '總應付 (待付)'}</p>
+        <p class="text-sm text-wabi-expense font-medium">${safeSelectedContact ? '應付 ' + safeSelectedContact : '總應付 (待付)'}</p>
         <p class="text-2xl font-bold text-wabi-expense">${formatCurrency(totalPayable)}</p>
       </div>
       ${groupCardHtml}
@@ -450,15 +479,14 @@ export class DebtManager {
             .querySelector('#contact-filter-select')
             ?.addEventListener('change', async e => {
                 this.currentContactFilter = e.target.value
-                    ? parseInt(e.target.value)
+                    ? parseInt(e.target.value, 10)
                     : null
                 this.currentPage = 1 // Reset to first page when filter changes
-                await this.updateSummaryCards()
-                await this.loadDebtList()
+                await this._refreshSummaryAndList()
             })
     }
 
-    async loadDebtList() {
+    async loadDebtList(prefetched = null) {
         if (!this.container) return
         const listContainer = this.container.querySelector(
             '#debt-list-container'
@@ -474,9 +502,20 @@ export class DebtManager {
         }
 
         let allDebts = await this.dataService.getDebts(filters)
-        const contacts = await this.dataService.getContacts()
-        const allRecords = await this.dataService.getRecords()
+        const contacts =
+            prefetched?.contacts || (await this.dataService.getContacts())
+        const allRecords =
+            prefetched?.allRecords || (await this.dataService.getRecords())
         const recordsMap = new Map(allRecords.map(r => [r.id, r]))
+        let cachedAllDebtsAllLedgers = prefetched?.allDebtsAllLedgers || null
+        const getAllDebtsAllLedgers = async () => {
+            if (!cachedAllDebtsAllLedgers) {
+                cachedAllDebtsAllLedgers = await this.dataService.getDebts({
+                    allLedgers: true,
+                })
+            }
+            return cachedAllDebtsAllLedgers
+        }
 
         // 過濾掉屬於群組的個人欠款（若該欠款已在群組中，只呈現群組卡片）
         allDebts = allDebts.filter(d => {
@@ -502,7 +541,9 @@ export class DebtManager {
             typeof this.dataService.getGroups === 'function'
         ) {
             try {
-                const allGroups = await this.dataService.getGroups()
+                const allGroups =
+                    prefetched?.allGroups ||
+                    (await this.dataService.getGroups())
 
                 // Filter groups by settled status and netAmount
                 if (this.currentFilter === 'unsettled') {
@@ -519,9 +560,7 @@ export class DebtManager {
 
                 // Apply contact filter to groups: only show groups containing debts/records of this contact
                 if (this.currentContactFilter) {
-                    const allDebtsInDb = await this.dataService.getDebts({
-                        allLedgers: true,
-                    })
+                    const allDebtsInDb = await getAllDebtsAllLedgers()
                     let targetDebts = allDebtsInDb.filter(
                         d => d.contactId === this.currentContactFilter
                     )
@@ -650,7 +689,7 @@ export class DebtManager {
             <div class="text-right">
               <p class="font-bold ${isReceivable ? 'text-wabi-income' : 'text-wabi-expense'}">${isReceivable ? '+' : '-'}${formatCurrency(remainingAmount)}</p>
               ${hasPartialPayments ? `<p class="text-xs text-wabi-text-secondary line-through">${formatCurrency(originalAmount)}</p>` : ''}
-              <p class="text-xs text-wabi-text-secondary">${formatDate(debt.date, 'short')}</p>
+              <p class="text-xs text-wabi-text-secondary">${escapeHTML(formatDate(debt.date, 'short'))}</p>
             </div>
           </div>
           ${debt.description ? `<p class="text-sm text-wabi-text-secondary mt-2 pl-13">${escapeHTML(debt.description)}</p>` : ''}
@@ -788,7 +827,7 @@ export class DebtManager {
             <div class="text-right">
               <p class="font-bold ${isReceivable ? 'text-wabi-income' : 'text-wabi-expense'}">${isReceivable ? '+' : '-'}${formatCurrency(remainingAmount)}</p>
               ${hasPartialPayments ? `<p class="text-xs text-wabi-text-secondary line-through">${formatCurrency(originalAmount)}</p>` : ''}
-              <p class="text-xs text-wabi-text-secondary">${formatDate(debt.date, 'short')}</p>
+              <p class="text-xs text-wabi-text-secondary">${escapeHTML(formatDate(debt.date, 'short'))}</p>
             </div>
           </div>
           ${hasCustomDescription ? `<p class="text-sm text-wabi-text-secondary mt-2 pl-13">${escapeHTML(debt.description)}</p>` : ''}
@@ -862,7 +901,7 @@ export class DebtManager {
         // 聯絡人篩選時的群組分擔金額（debt.contactId 歸屬 + record 路徑），無篩選時為空
         const contactGroupShares = this.currentContactFilter
             ? await this._getContactGroupShares(
-                  await this.dataService.getDebts({ allLedgers: true }),
+                  await getAllDebtsAllLedgers(),
                   this.currentContactFilter,
                   recordsMap
               )
@@ -991,40 +1030,50 @@ export class DebtManager {
         // Bind settle buttons
         listContainer.querySelectorAll('.settle-debt-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const debtId = parseInt(btn.dataset.id)
-                const debt = await this.dataService.getDebt(debtId)
-                if (!debt) return
+                if (btn.disabled) return
+                btn.disabled = true
+                try {
+                    const debtId = parseInt(btn.dataset.id, 10)
+                    const debt = await this.dataService.getDebt(debtId)
+                    if (!debt) return
 
-                const advancedModeSetting = await this.dataService.getSetting(
-                    'advancedAccountModeEnabled'
-                )
-                const isAdvancedMode = !!advancedModeSetting?.value
-
-                let hasAssociatedAccount = false
-                if (debt.recordId) {
-                    const mainRecord = await this.dataService.getRecord(
-                        debt.recordId
-                    )
-                    if (mainRecord && mainRecord.accountId) {
-                        hasAssociatedAccount = true
-                    }
-                }
-
-                if (isAdvancedMode && !hasAssociatedAccount) {
-                    // Guide user to select account
-                    await this.showSettleDebtModal(debtId)
-                } else {
-                    // Standard confirmation
-                    if (
-                        await customConfirm(
-                            '確定要標記此欠款為全額結清嗎？系統將自動產生對應的收支記錄。'
+                    const advancedModeSetting =
+                        await this.dataService.getSetting(
+                            'advancedAccountModeEnabled'
                         )
-                    ) {
-                        await this.dataService.settleDebt(debtId)
-                        showToast('已結清欠款並產生記帳紀錄', 'success')
-                        await this.updateSummaryCards()
-                        await this.loadDebtList()
+                    const isAdvancedMode = !!advancedModeSetting?.value
+
+                    let hasAssociatedAccount = false
+                    if (debt.recordId) {
+                        const mainRecord = await this.dataService.getRecord(
+                            debt.recordId
+                        )
+                        if (mainRecord && mainRecord.accountId) {
+                            hasAssociatedAccount = true
+                        }
                     }
+
+                    if (isAdvancedMode && !hasAssociatedAccount) {
+                        // Guide user to select account
+                        await this.showSettleDebtModal(debtId)
+                    } else {
+                        // Standard confirmation
+                        if (
+                            await customConfirm(
+                                '確定要標記此欠款為全額結清嗎？系統將自動產生對應的收支記錄。'
+                            )
+                        ) {
+                            await this.dataService.settleDebt(debtId)
+                            showToast('已結清欠款並產生記帳紀錄', 'success')
+                            await this.updateSummaryCards()
+                            await this.loadDebtList()
+                        }
+                    }
+                } catch (e) {
+                    console.error('Failed to settle debt:', e)
+                    showToast('結清欠款失敗，請稍後再試', 'error')
+                } finally {
+                    btn.disabled = false
                 }
             })
         })
@@ -1032,7 +1081,7 @@ export class DebtManager {
         // Bind partial payment buttons
         listContainer.querySelectorAll('.partial-payment-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const debtId = parseInt(btn.dataset.id)
+                const debtId = parseInt(btn.dataset.id, 10)
                 await this.showPartialPaymentModal(debtId)
             })
         })
@@ -1040,7 +1089,7 @@ export class DebtManager {
         // Bind remind buttons
         listContainer.querySelectorAll('.remind-debt-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const debtId = parseInt(btn.dataset.id)
+                const debtId = parseInt(btn.dataset.id, 10)
                 await this.showReminderModal(debtId)
             })
         })
@@ -1048,34 +1097,44 @@ export class DebtManager {
         // Bind delete buttons
         listContainer.querySelectorAll('.delete-debt-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const debtId = parseInt(btn.dataset.id)
-                const debt = await this.dataService.getDebt(debtId)
+                if (btn.disabled) return
+                btn.disabled = true
+                try {
+                    const debtId = parseInt(btn.dataset.id, 10)
+                    const debt = await this.dataService.getDebt(debtId)
+                    if (!debt) return
 
-                if (await customConfirm('確定要刪除此欠款記錄嗎？')) {
-                    const recordId = debt?.recordId
-                    await this.dataService.deleteDebt(debtId)
+                    if (await customConfirm('確定要刪除此欠款記錄嗎？')) {
+                        const recordId = debt?.recordId
+                        await this.dataService.deleteDebt(debtId)
 
-                    if (recordId) {
-                        if (
-                            await customConfirm(
-                                '此欠款有關聯的記帳紀錄，是否也要一併刪除該紀錄？'
-                            )
-                        ) {
-                            await this.dataService.deleteRecord(recordId)
-                            showToast('欠款與關聯紀錄已刪除', 'success')
+                        if (recordId) {
+                            if (
+                                await customConfirm(
+                                    '此欠款有關聯的記帳紀錄，是否也要一併刪除該紀錄？'
+                                )
+                            ) {
+                                await this.dataService.deleteRecord(recordId)
+                                showToast('欠款與關聯紀錄已刪除', 'success')
+                            } else {
+                                // 清除紀錄上的反向引用，避免留下孤立指標
+                                await this.dataService.updateRecord(recordId, {
+                                    debtId: null,
+                                })
+                                showToast('已刪除欠款紀錄', 'success')
+                            }
                         } else {
-                            // 清除紀錄上的反向引用，避免留下孤立指標
-                            await this.dataService.updateRecord(recordId, {
-                                debtId: null,
-                            })
                             showToast('已刪除欠款紀錄', 'success')
                         }
-                    } else {
-                        showToast('已刪除欠款紀錄', 'success')
-                    }
 
-                    await this.updateSummaryCards()
-                    await this.loadDebtList()
+                        await this.updateSummaryCards()
+                        await this.loadDebtList()
+                    }
+                } catch (e) {
+                    console.error('Failed to delete debt:', e)
+                    showToast('刪除欠款失敗，請稍後再試', 'error')
+                } finally {
+                    btn.disabled = false
                 }
             })
         })
@@ -1189,6 +1248,7 @@ export class DebtManager {
 
     async showPartialPaymentModal(debtId) {
         const debt = await this.dataService.getDebt(debtId)
+        if (!debt) return
         const contact = await this.dataService.getContact(debt.contactId)
         const contactName = contact?.name || '未知聯絡人'
         const remainingAmount =
@@ -1443,6 +1503,7 @@ export class DebtManager {
 
     async showPaymentHistoryModal(debtId) {
         const debt = await this.dataService.getDebt(debtId)
+        if (!debt) return
         const contact = await this.dataService.getContact(debt.contactId)
         const contactName = contact?.name || '未知聯絡人'
         const isReceivable = debt.type === 'receivable'
@@ -1463,7 +1524,7 @@ export class DebtManager {
           </div>
           <div>
             <p class="font-medium text-wabi-primary">原始欠款明細</p>
-            <p class="text-xs text-wabi-text-secondary">${formatDate(debt.date, 'short')}</p>
+            <p class="text-xs text-wabi-text-secondary">${escapeHTML(formatDate(debt.date, 'short'))}</p>
           </div>
         </div>
         <span class="text-xs text-wabi-primary flex items-center gap-1">
@@ -1501,7 +1562,7 @@ export class DebtManager {
                     <p class="font-medium ${isReceivable ? 'text-wabi-income' : 'text-wabi-expense'}">
                       ${isReceivable ? '+' : '-'}${formatCurrency(payment.amount)}
                     </p>
-                    <p class="text-xs text-wabi-text-secondary">${formatDate(payment.date, 'short')}</p>
+                    <p class="text-xs text-wabi-text-secondary">${escapeHTML(formatDate(payment.date, 'short'))}</p>
                   </div>
                 </div>
                 ${
@@ -1749,17 +1810,21 @@ export class DebtManager {
                     debtData.originalAmount = amount
                     const baselinePaid =
                         Number(debtToEdit.initialPaidAmount) || 0
-                    const paidAmount =
+                    const paidAmount = roundMoney(
                         baselinePaid +
-                        (debtToEdit.payments || []).reduce(
-                            (sum, p) => sum + p.amount,
-                            0
-                        )
-                    const newRemaining = Math.max(0, amount - paidAmount)
+                            (debtToEdit.payments || []).reduce(
+                                (sum, p) => sum + (Number(p.amount) || 0),
+                                0
+                            )
+                    )
+                    const newRemaining = Math.max(
+                        0,
+                        roundMoney(amount - paidAmount)
+                    )
                     debtData.remainingAmount = newRemaining
 
                     // 如果金額調整後導致餘額為 0，改為已結清；若餘額 > 0 且原本已結清則恢復為未結清
-                    if (newRemaining === 0 && !debtToEdit.settled) {
+                    if (newRemaining <= 0 && !debtToEdit.settled) {
                         debtData.settled = true
                         debtData.settledAt = Date.now()
                     } else if (newRemaining > 0 && debtToEdit.settled) {
@@ -1783,6 +1848,7 @@ export class DebtManager {
 
     async showReminderModal(debtId) {
         const debt = await this.dataService.getDebt(debtId)
+        if (!debt) return
         const contact = await this.dataService.getContact(debt.contactId)
         const contactName = contact?.name || '朋友'
 
@@ -1790,12 +1856,14 @@ export class DebtManager {
         // Use remainingAmount for reminder message
         const remainingAmount =
             debt.remainingAmount ?? debt.originalAmount ?? debt.amount ?? 0
+        const safeDateStr =
+            typeof debt.date === 'string' ? debt.date : ''
         let message
 
         if (isReceivable) {
-            message = `嗨 ${escapeHTML(contactName)}，提醒一下之前${debt.date}${debt.description ? `「${escapeHTML(debt.description)}」` : ''}的 ${formatCurrency(remainingAmount)} 還沒收到喔！方便的話再麻煩你轉給我，謝謝！`
+            message = `嗨 ${contactName}，提醒一下之前${safeDateStr}${debt.description ? `「${debt.description}」` : ''}的 ${formatCurrency(remainingAmount)} 還沒收到喔！方便的話再麻煩你轉給我，謝謝！`
         } else {
-            message = `嗨 ${escapeHTML(contactName)}，我還欠你${debt.date}${debt.description ? `「${escapeHTML(debt.description)}」` : ''} ${formatCurrency(remainingAmount)}，我會盡快還你的！`
+            message = `嗨 ${contactName}，我還欠你${safeDateStr}${debt.description ? `「${debt.description}」` : ''} ${formatCurrency(remainingAmount)}，我會盡快還你的！`
         }
 
         const modal = document.createElement('div')
@@ -1806,7 +1874,7 @@ export class DebtManager {
         modal.innerHTML = `
       <div class="bg-wabi-bg rounded-lg max-w-md w-full p-6">
         <h3 class="text-lg font-semibold mb-4 text-wabi-primary">提醒訊息</h3>
-        <textarea id="reminder-text" class="w-full h-32 p-3 bg-wabi-surface border border-wabi-border rounded-lg text-wabi-text-primary resize-none mb-4">${message}</textarea>
+        <textarea id="reminder-text" class="w-full h-32 p-3 bg-wabi-surface border border-wabi-border rounded-lg text-wabi-text-primary resize-none mb-4"></textarea>
         <div class="flex space-x-3">
           <button id="copy-reminder-btn" class="flex-1 bg-wabi-primary hover:bg-wabi-primary/90 text-wabi-surface font-bold py-3 rounded-lg transition-colors">
             <i class="fa-solid fa-copy mr-2"></i>複製
@@ -1820,6 +1888,11 @@ export class DebtManager {
         </div>
       </div>
     `
+
+        const reminderTextarea = modal.querySelector('#reminder-text')
+        if (reminderTextarea) {
+            reminderTextarea.value = message
+        }
 
         document.body.appendChild(modal)
 
@@ -2782,7 +2855,7 @@ export class DebtManager {
                 ${debtTagHtml}
                 ${isSettled ? `<span class="text-[10px] whitespace-nowrap bg-emerald-500/10 text-emerald-600 px-1.5 py-0.5 rounded font-medium shrink-0">已結清</span>` : ''}
               </div>
-              <p class="text-xs text-wabi-text-secondary mt-0.5 truncate">${formatDate(r.date, 'short')} · ${escapeHTML(cat.name)}${contactName ? ` · <span class="text-wabi-text-primary font-medium">${contactRole}：${escapeHTML(contactName)}</span>` : ''}</p>
+              <p class="text-xs text-wabi-text-secondary mt-0.5 truncate">${escapeHTML(formatDate(r.date, 'short'))} · ${escapeHTML(cat.name)}${contactName ? ` · <span class="text-wabi-text-primary font-medium">${contactRole}：${escapeHTML(contactName)}</span>` : ''}</p>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0 ml-1">
@@ -2913,33 +2986,45 @@ export class DebtManager {
 
         modal.querySelectorAll('.unsettle-record-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const recordId =
-                    parseInt(btn.dataset.recordId) || btn.dataset.recordId
-                const targetRec = groupRecords.find(r => r.id === recordId)
-                if (targetRec) {
-                    if (targetRec.debtId) {
-                        const allRecords = await this.dataService.getRecords({
-                            allLedgers: true,
-                        })
-                        const debtRepayments = allRecords.filter(
-                            r =>
-                                String(r.debtId) === String(targetRec.debtId) &&
-                                (r.category === 'debt_repayment' ||
-                                    r.category === 'debt_collection')
-                        )
-                        for (const repRec of debtRepayments) {
-                            await this.dataService.deleteRecord(repRec.id)
+                if (btn.disabled) return
+                btn.disabled = true
+                try {
+                    const recordId =
+                        parseInt(btn.dataset.recordId, 10) ||
+                        btn.dataset.recordId
+                    const targetRec = groupRecords.find(r => r.id === recordId)
+                    if (targetRec) {
+                        if (targetRec.debtId) {
+                            const allRecords =
+                                await this.dataService.getRecords({
+                                    allLedgers: true,
+                                })
+                            const debtRepayments = allRecords.filter(
+                                r =>
+                                    String(r.debtId) ===
+                                        String(targetRec.debtId) &&
+                                    (r.category === 'debt_repayment' ||
+                                        r.category === 'debt_collection')
+                            )
+                            for (const repRec of debtRepayments) {
+                                await this.dataService.deleteRecord(repRec.id)
+                            }
                         }
+                        await this.dataService.updateRecord(targetRec.id, {
+                            groupStatus: 'active',
+                        })
+                        await this.dataService.recalculateGroupState(groupId)
+                        if (typeof showToast === 'function')
+                            showToast('已還原該筆明細之結清狀態')
+                        closeModal()
+                        await this.refreshCurrentView()
+                        await this.showGroupDetailsModal(groupId)
                     }
-                    await this.dataService.updateRecord(targetRec.id, {
-                        groupStatus: 'active',
-                    })
-                    await this.dataService.recalculateGroupState(groupId)
-                    if (typeof showToast === 'function')
-                        showToast('已還原該筆明細之結清狀態')
-                    closeModal()
-                    await this.refreshCurrentView()
-                    await this.showGroupDetailsModal(groupId)
+                } catch (e) {
+                    console.error('Failed to unsettle group record:', e)
+                    showToast('還原結清狀態失敗，請稍後再試', 'error')
+                } finally {
+                    btn.disabled = false
                 }
             })
         })
@@ -2958,22 +3043,43 @@ export class DebtManager {
                 await this.showPartialSettleGroupModal(groupId)
             })
 
-        modal
-            .querySelector('#modal-unsettle-group-btn')
-            ?.addEventListener('click', async () => {
+        const unsettleGroupBtn = modal.querySelector(
+            '#modal-unsettle-group-btn'
+        )
+        unsettleGroupBtn?.addEventListener('click', async () => {
+            if (unsettleGroupBtn.disabled) return
+            unsettleGroupBtn.disabled = true
+            try {
+                const hasLinkedDebts = groupRecords.some(r => r.debtId)
+                const repaymentsByDebtId = new Map()
+                if (hasLinkedDebts) {
+                    const allRecords = await this.dataService.getRecords({
+                        allLedgers: true,
+                    })
+                    for (const rec of allRecords) {
+                        if (
+                            rec.debtId &&
+                            (rec.category === 'debt_repayment' ||
+                                rec.category === 'debt_collection')
+                        ) {
+                            const key = String(rec.debtId)
+                            if (!repaymentsByDebtId.has(key)) {
+                                repaymentsByDebtId.set(key, [])
+                            }
+                            repaymentsByDebtId.get(key).push(rec)
+                        }
+                    }
+                }
+                const deletedRepaymentIds = new Set()
                 for (const r of groupRecords) {
                     if (r.debtId) {
-                        const allRecords = await this.dataService.getRecords({
-                            allLedgers: true,
-                        })
-                        const debtRepayments = allRecords.filter(
-                            rec =>
-                                String(rec.debtId) === String(r.debtId) &&
-                                (rec.category === 'debt_repayment' ||
-                                    rec.category === 'debt_collection')
-                        )
+                        const debtRepayments =
+                            repaymentsByDebtId.get(String(r.debtId)) || []
                         for (const repRec of debtRepayments) {
-                            await this.dataService.deleteRecord(repRec.id)
+                            if (!deletedRepaymentIds.has(repRec.id)) {
+                                deletedRepaymentIds.add(repRec.id)
+                                await this.dataService.deleteRecord(repRec.id)
+                            }
                         }
                     }
                     await this.dataService.updateRecord(r.id, {
@@ -2986,7 +3092,13 @@ export class DebtManager {
                 closeModal()
                 await this.refreshCurrentView()
                 await this.showGroupDetailsModal(groupId)
-            })
+            } catch (e) {
+                console.error('Failed to unsettle group:', e)
+                showToast('還原全組結清狀態失敗，請稍後再試', 'error')
+            } finally {
+                unsettleGroupBtn.disabled = false
+            }
+        })
     }
 
     async showSettleGroupRecordModal(recordId, groupId, parentModal = null) {
@@ -3067,7 +3179,7 @@ export class DebtManager {
                     : ''
             }
           </div>
-          <p class="text-xs text-wabi-text-secondary mt-0.5">${formatDate(record.date, 'short')}${contactName ? ` · ${contactRole}：<span class="font-medium text-wabi-text-primary">${escapeHTML(contactName)}</span>` : ''} · 金額：<span class="font-bold ${isExpense ? 'text-wabi-expense' : 'text-wabi-income'}">${formatCurrency(record.amount)}</span></p>
+          <p class="text-xs text-wabi-text-secondary mt-0.5">${escapeHTML(formatDate(record.date, 'short'))}${contactName ? ` · ${contactRole}：<span class="font-medium text-wabi-text-primary">${escapeHTML(contactName)}</span>` : ''} · 金額：<span class="font-bold ${isExpense ? 'text-wabi-expense' : 'text-wabi-income'}">${formatCurrency(record.amount)}</span></p>
         </div>
         <p class="text-xs text-wabi-text-secondary mb-4">這將建立一筆「${actionText}」沖銷紀錄，並標記此明細為已結清。</p>
         ${
@@ -3098,30 +3210,31 @@ export class DebtManager {
             if (e.target === modal) closeModal()
         })
 
-        modal
-            .querySelector('#confirm-settle-record')
-            .addEventListener('click', async () => {
-                const accountSelect = modal.querySelector(
-                    '#record-settle-account'
+        const confirmSettleBtn = modal.querySelector('#confirm-settle-record')
+        confirmSettleBtn.addEventListener('click', async () => {
+            if (confirmSettleBtn.disabled) return
+            confirmSettleBtn.disabled = true
+            const accountSelect = modal.querySelector('#record-settle-account')
+            const selectedAccountId = accountSelect
+                ? parseInt(accountSelect.value, 10)
+                : null
+            try {
+                await this.dataService.settleGroupRecord(
+                    recordId,
+                    selectedAccountId
                 )
-                const selectedAccountId = accountSelect
-                    ? parseInt(accountSelect.value)
-                    : null
-                try {
-                    await this.dataService.settleGroupRecord(
-                        recordId,
-                        selectedAccountId
-                    )
-                    closeModal()
-                    if (parentModal) parentModal.remove()
-                    showToast('該筆明細已完成個別還款並產生結清紀錄', 'success')
+                closeModal()
+                if (parentModal) parentModal.remove()
+                showToast('該筆明細已完成個別還款並產生結清紀錄', 'success')
 
-                    await this.refreshCurrentView()
-                    await this.showGroupDetailsModal(groupId)
-                } catch (e) {
-                    console.error('Failed to settle group record:', e)
-                    customAlert('個別還款失敗，請稍後再試')
-                }
-            })
+                await this.refreshCurrentView()
+                await this.showGroupDetailsModal(groupId)
+            } catch (e) {
+                console.error('Failed to settle group record:', e)
+                customAlert('個別還款失敗，請稍後再試')
+            } finally {
+                confirmSettleBtn.disabled = false
+            }
+        })
     }
 }

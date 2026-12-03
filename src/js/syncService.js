@@ -7,7 +7,7 @@
 
 // showToast 暫存以便未來使用（目前未使用）
 // eslint-disable-next-line no-unused-vars
-import { showToast } from './utils.js'
+import { showToast, stripDangerousKeys } from './utils.js'
 import { isValidAutoPayDebitAccount } from './dataService.js'
 
 /** @type {string} Google OAuth Client ID（透過 .env.local 設定，不硬編碼） */
@@ -121,6 +121,32 @@ export class SyncService {
 
         /** @type {boolean} 是否正在同步中 */
         this._syncing = false
+
+        /** @type {Promise<void>|null} refreshAccessToken single-flight 去重 Promise */
+        this._refreshPromise = null
+
+        /** @type {Promise<void>} 跨操作（sync / restore / signOut / import）互斥佇列 */
+        this._syncLockTail = Promise.resolve()
+
+        /** @type {number} Session epoch（登出時遞增，中止進行中的非同步寫回） */
+        this._sessionEpoch = 0
+
+        if (typeof dataService?.setSyncLockRunner === 'function') {
+            dataService.setSyncLockRunner(fn => this._withSyncLock(fn))
+        }
+    }
+
+    /**
+     * 統一互斥鎖：序列化 performSync / restoreFromDrive / signOut / importData，
+     * 防止背景同步與匯入清空、登出清除狀態重疊競爭。
+     */
+    _withSyncLock(fn) {
+        const run = this._syncLockTail.then(() => fn())
+        this._syncLockTail = run.then(
+            () => undefined,
+            () => undefined
+        )
+        return run
     }
 
     // ──────────────────────────────────────────────
@@ -495,9 +521,24 @@ export class SyncService {
     }
 
     /**
-     * 透過 Worker 刷新 access token
+     * 透過 Worker 刷新 access token（含 single-flight 合併鎖，防止併發刷新互毀 token）
      */
     async refreshAccessToken() {
+        if (!this.refreshToken) throw new Error('No refresh token')
+        if (this._refreshPromise) {
+            return this._refreshPromise
+        }
+
+        const epoch = this._sessionEpoch
+        this._refreshPromise = this._refreshAccessTokenImpl(epoch).finally(
+            () => {
+                this._refreshPromise = null
+            }
+        )
+        return this._refreshPromise
+    }
+
+    async _refreshAccessTokenImpl(epoch) {
         if (!this.refreshToken) throw new Error('No refresh token')
 
         const controller =
@@ -517,15 +558,19 @@ export class SyncService {
             })
 
             if (!res.ok) {
-                // Refresh token 可能已失效，清除登入狀態
+                // Refresh token 可能已失效，清除登入狀態（在 performSync 持鎖期間避免重入 _withSyncLock 死鎖）
                 if (res.status === 400 || res.status === 401) {
-                    await this.signOut()
+                    await this.signOut({ bypassLock: this._syncing })
                     throw new Error('Session expired, please sign in again')
                 }
                 throw new Error(`Token refresh failed (${res.status})`)
             }
 
             const data = await res.json()
+            // 若刷新途中已登出，禁止將舊 session 的 token 寫回狀態與 IndexedDB
+            if (epoch !== this._sessionEpoch) {
+                return
+            }
             this.accessToken = data.access_token
             this.tokenExpiresAt = Date.now() + (data.expires_in || 3600) * 1000
             await this.saveTokens()
@@ -558,9 +603,20 @@ export class SyncService {
     }
 
     /**
-     * 登出 — 清除所有 token 和狀態
+     * 登出 — 清除所有 token 和狀態（透過 epoch 與互斥鎖確保進行中的同步不回寫殘留狀態）
      */
-    async signOut() {
+    async signOut(options = {}) {
+        const { bypassLock = false } = options || {}
+        this._sessionEpoch++
+        this.stopAutoSync()
+        this.stopAutoBackup()
+        if (bypassLock) {
+            return this._signOutUnlocked()
+        }
+        return this._withSyncLock(() => this._signOutUnlocked())
+    }
+
+    async _signOutUnlocked() {
         // 呼叫原生登出
         if (isNative) {
             try {
@@ -1220,6 +1276,7 @@ export class SyncService {
             }
         }
 
+        let appliedAdded = false
         if (allRemoteChanges.length > 0) {
             console.log(
                 `[SyncService] pullShared (self-host): 收到 ${allRemoteChanges.length} 筆遠端變更，準備套用...`
@@ -1233,15 +1290,20 @@ export class SyncService {
                     ? appliedNow
                     : allRemoteChanges.map(c => this._changeKey(c))
             for (const key of successfulKeys) {
-                appliedKeys.add(key)
+                if (!appliedKeys.has(key)) {
+                    appliedKeys.add(key)
+                    appliedAdded = true
+                }
             }
         }
 
-        // 持久化已套用鍵集合（全量保留，與 Drive 版 C2 / R1 / N1 對齊）
-        await this.dataService.saveSetting({
-            key: 'sync_shared_applied_keys',
-            value: [...appliedKeys],
-        })
+        // 僅於有新增已套用鍵時持久化（全量保留，與 Drive 版 C2 / R1 / N1 / N4 對齊）
+        if (appliedAdded) {
+            await this.dataService.saveSetting({
+                key: 'sync_shared_applied_keys',
+                value: [...appliedKeys],
+            })
+        }
     }
 
     /**
@@ -1402,6 +1464,7 @@ export class SyncService {
             }
         }
 
+        let appliedAdded = false
         if (allRemoteChanges.length > 0) {
             allRemoteChanges.sort((a, b) => a.timestamp - b.timestamp)
             const appliedNow = await this.applyRemoteChanges(allRemoteChanges)
@@ -1410,15 +1473,20 @@ export class SyncService {
                     ? appliedNow
                     : allRemoteChanges.map(c => this._changeKey(c))
             for (const key of successfulKeys) {
-                appliedKeys.add(key)
+                if (!appliedKeys.has(key)) {
+                    appliedKeys.add(key)
+                    appliedAdded = true
+                }
             }
         }
 
-        // 持久化已套用鍵集合（全量保留，與 Drive 版 C2 / R1 / N1 對齊）
-        await this.dataService.saveSetting({
-            key: 'sync_selfhost_applied_keys',
-            value: [...appliedKeys],
-        })
+        // 僅於有新增已套用鍵時持久化（全量保留，與 Drive 版 C2 / R1 / N1 / N4 對齊）
+        if (appliedAdded) {
+            await this.dataService.saveSetting({
+                key: 'sync_selfhost_applied_keys',
+                value: [...appliedKeys],
+            })
+        }
         await this.dataService.saveSetting({
             key: 'sync_last_sync',
             value: Date.now(),
@@ -1617,15 +1685,17 @@ export class SyncService {
      * @returns {Promise<object>} 備份資料
      */
     async restoreFromDrive(fileId) {
-        if (this.selfHostToken) return this._selfHostRestore(fileId)
+        return this._withSyncLock(async () => {
+            if (this.selfHostToken) return this._selfHostRestore(fileId)
 
-        const res = await this._driveFetch(
-            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`
-        )
+            const res = await this._driveFetch(
+                `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`
+            )
 
-        if (!res.ok)
-            throw new Error(`Failed to download backup (${res.status})`)
-        return await res.json()
+            if (!res.ok)
+                throw new Error(`Failed to download backup (${res.status})`)
+            return await res.json()
+        })
     }
 
     /**
@@ -2208,13 +2278,14 @@ export class SyncService {
                 const modifiedMs = file.modifiedTime
                     ? new Date(file.modifiedTime).getTime()
                     : 0
-                if (modifiedMs) {
-                    checkedMap[file.id] = modifiedMs
-                }
                 try {
                     const resFile = await this._downloadFile(file.id)
                     for (const c of resFile?.data?.changes || []) {
                         appliedKeys.add(this._changeKey(c))
+                    }
+                    // 僅在下載並記錄完 appliedKeys 成功後才推進 checkedMap，避免短暫網路錯誤永久跳過
+                    if (modifiedMs) {
+                        checkedMap[file.id] = modifiedMs
                     }
                 } catch (_) {}
             }
@@ -2456,37 +2527,45 @@ export class SyncService {
      */
     async performSync(isManual = false) {
         if (this._syncing) return
-        this._syncing = true
-        this._syncInfraCache = new Map()
+        return this._withSyncLock(async () => {
+            if (this._syncing) return
+            const epoch = this._sessionEpoch
+            this._syncing = true
+            this._syncInfraCache = new Map()
 
-        try {
-            const autoSyncSetting = await this.dataService.getSetting(
-                'sync_auto_enabled'
-            )
-            const isPersonalEnabled = isManual || !!autoSyncSetting?.value
-
-            console.log('[SyncService] performSync start', {
-                isManual,
-                isPersonalEnabled,
-            })
-
-            if (isPersonalEnabled) await this.pushChanges()
-            const sharedMaxTs = await this.pushSharedLedgerChanges()
-
-            if (isPersonalEnabled) await this.pullChanges()
-            await this.pullSharedLedgerChanges()
-
-            if (sharedMaxTs === null) {
-                console.warn(
-                    '[SyncService] 部分共用帳本推送未完全成功，未成功之變更將於下次同步重試'
+            try {
+                const autoSyncSetting = await this.dataService.getSetting(
+                    'sync_auto_enabled'
                 )
-            }
+                if (epoch !== this._sessionEpoch) return
+                const isPersonalEnabled = isManual || !!autoSyncSetting?.value
 
-            console.log('[SyncService] performSync complete')
-        } finally {
-            this._syncInfraCache = null
-            this._syncing = false
-        }
+                console.log('[SyncService] performSync start', {
+                    isManual,
+                    isPersonalEnabled,
+                })
+
+                if (isPersonalEnabled) await this.pushChanges()
+                if (epoch !== this._sessionEpoch) return
+                const sharedMaxTs = await this.pushSharedLedgerChanges()
+                if (epoch !== this._sessionEpoch) return
+
+                if (isPersonalEnabled) await this.pullChanges()
+                if (epoch !== this._sessionEpoch) return
+                await this.pullSharedLedgerChanges()
+
+                if (sharedMaxTs === null) {
+                    console.warn(
+                        '[SyncService] 部分共用帳本推送未完全成功，未成功之變更將於下次同步重試'
+                    )
+                }
+
+                console.log('[SyncService] performSync complete')
+            } finally {
+                this._syncInfraCache = null
+                this._syncing = false
+            }
+        })
     }
 
     /**
@@ -4484,19 +4563,20 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData = stripDangerousKeys(data)
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.categoryManager
             ) {
-                window.app.categoryManager.customCategories = data
+                window.app.categoryManager.customCategories = safeData
                 window.app.categoryManager.saveCustomCategories(true)
             } else {
                 const targetLedgerId =
                     suffixId || this.dataService.activeLedgerId
                 await this.dataService.saveCategorySetting(
                     'custom_categories',
-                    data,
+                    safeData,
                     targetLedgerId
                 )
             }
@@ -4515,19 +4595,20 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData = stripDangerousKeys(data)
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.categoryManager
             ) {
-                window.app.categoryManager.categoryOrder = data
+                window.app.categoryManager.categoryOrder = safeData
                 await window.app.categoryManager.saveCategorySettings(true)
             } else {
                 const targetLedgerId =
                     suffixId || this.dataService.activeLedgerId
                 await this.dataService.saveCategorySetting(
                     'category_order',
-                    data,
+                    safeData,
                     targetLedgerId
                 )
             }
@@ -4546,19 +4627,20 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData = stripDangerousKeys(data)
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.categoryManager
             ) {
-                window.app.categoryManager.hiddenCategories = data
+                window.app.categoryManager.hiddenCategories = safeData
                 await window.app.categoryManager.saveCategorySettings(true)
             } else {
                 const targetLedgerId =
                     suffixId || this.dataService.activeLedgerId
                 await this.dataService.saveCategorySetting(
                     'hidden_categories',
-                    data,
+                    safeData,
                     targetLedgerId
                 )
             }
@@ -4577,18 +4659,21 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData =
+                data && typeof data === 'object' ? stripDangerousKeys(data) : {}
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.budgetManager
             ) {
-                window.app.budgetManager.currentBudget = data.monthlyBudget || 0
+                window.app.budgetManager.currentBudget =
+                    safeData.monthlyBudget || 0
                 window.app.budgetManager.categoryBudgets =
-                    data.categoryBudgets || {}
+                    safeData.categoryBudgets || {}
                 window.app.budgetManager.categoryBudgetOrder =
-                    data.categoryBudgetOrder || []
+                    safeData.categoryBudgetOrder || []
                 window.app.budgetManager.excludedBudgetCategories =
-                    data.excludedBudgetCategories || []
+                    safeData.excludedBudgetCategories || []
                 await window.app.budgetManager.saveBudget(
                     window.app.budgetManager.currentBudget,
                     window.app.budgetManager.categoryBudgets,
@@ -4607,7 +4692,7 @@ export class SyncService {
             } else {
                 await this.dataService.saveSetting({
                     key: storeName,
-                    value: data,
+                    value: safeData,
                 })
                 const suffix = suffixId ? `_${suffixId}` : ''
                 localStorage.setItem(
@@ -4914,19 +4999,20 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData = stripDangerousKeys(data)
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.categoryManager
             ) {
-                window.app.categoryManager.customCategories = data
+                window.app.categoryManager.customCategories = safeData
                 window.app.categoryManager.saveCustomCategories(true)
             } else {
                 const targetLedgerId =
                     suffixId || this.dataService.activeLedgerId
                 await this.dataService.saveCategorySetting(
                     'custom_categories',
-                    data,
+                    safeData,
                     targetLedgerId
                 )
             }
@@ -4945,19 +5031,20 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData = stripDangerousKeys(data)
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.categoryManager
             ) {
-                window.app.categoryManager.categoryOrder = data
+                window.app.categoryManager.categoryOrder = safeData
                 await window.app.categoryManager.saveCategorySettings(true)
             } else {
                 const targetLedgerId =
                     suffixId || this.dataService.activeLedgerId
                 await this.dataService.saveCategorySetting(
                     'category_order',
-                    data,
+                    safeData,
                     targetLedgerId
                 )
             }
@@ -4976,19 +5063,20 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData = stripDangerousKeys(data)
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.categoryManager
             ) {
-                window.app.categoryManager.hiddenCategories = data
+                window.app.categoryManager.hiddenCategories = safeData
                 await window.app.categoryManager.saveCategorySettings(true)
             } else {
                 const targetLedgerId =
                     suffixId || this.dataService.activeLedgerId
                 await this.dataService.saveCategorySetting(
                     'hidden_categories',
-                    data,
+                    safeData,
                     targetLedgerId
                 )
             }
@@ -5007,18 +5095,21 @@ export class SyncService {
                 suffixId === null ||
                 suffixId === this.dataService.activeLedgerId
 
+            const safeData =
+                data && typeof data === 'object' ? stripDangerousKeys(data) : {}
             if (
                 isTargetActiveLedger &&
                 window.app &&
                 window.app.budgetManager
             ) {
-                window.app.budgetManager.currentBudget = data.monthlyBudget || 0
+                window.app.budgetManager.currentBudget =
+                    safeData.monthlyBudget || 0
                 window.app.budgetManager.categoryBudgets =
-                    data.categoryBudgets || {}
+                    safeData.categoryBudgets || {}
                 window.app.budgetManager.categoryBudgetOrder =
-                    data.categoryBudgetOrder || []
+                    safeData.categoryBudgetOrder || []
                 window.app.budgetManager.excludedBudgetCategories =
-                    data.excludedBudgetCategories || []
+                    safeData.excludedBudgetCategories || []
                 await window.app.budgetManager.saveBudget(
                     window.app.budgetManager.currentBudget,
                     window.app.budgetManager.categoryBudgets,
@@ -5037,7 +5128,7 @@ export class SyncService {
             } else {
                 await this.dataService.saveSetting({
                     key: storeName,
-                    value: data,
+                    value: safeData,
                 })
                 const suffix = suffixId ? `_${suffixId}` : ''
                 localStorage.setItem(

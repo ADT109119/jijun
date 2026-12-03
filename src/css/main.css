@@ -13,7 +13,7 @@
 body {
     font-family: 'Inter', 'Noto Sans TC', sans-serif;
     padding-top: env(safe-area-inset-top, 0px); /* 避開系統狀態列 */
-    padding-bottom: 80px; /* Space for bottom navigation */
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); /* Space for bottom navigation + safe area */
     background-color: #f5f5f3; /* wabi-bg */
 }
 
@@ -37,7 +37,7 @@ select option {
 .page {
     display: none; /* Hidden by default */
     /* Removed absolute positioning to allow nav bar to be visible */
-    padding-bottom: 80px; /* Ensure content is not hidden by nav bar */
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); /* Ensure content is not hidden by nav bar + safe area */
 }
 
 @media (min-width: 768px) {
@@ -343,6 +343,12 @@ body.has-offline-banner #toast {
 
 /* Mobile Safe Area Fixes (僅在 Android/iOS App 原生環境生效,不影響手機 PWA) */
 @media (max-width: 767px) {
+    /* 底部導覽列補齊手勢列安全區域，並等幅增加高度避免按鈕被壓縮 */
+    #bottom-nav {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        height: calc(5rem + env(safe-area-inset-bottom, 0px));
+    }
+
     #offline-banner {
         top: env(safe-area-inset-top, 0px);
     }

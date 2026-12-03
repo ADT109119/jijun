@@ -13,6 +13,8 @@ import Sortable from 'sortablejs'
 export class HomePage {
     constructor(app) {
         this.app = app
+        this._loadToken = 0
+        this._budgetToken = 0
     }
 
     async render() {
@@ -163,20 +165,22 @@ export class HomePage {
     }
 
     async loadHomePageData(selectedMonthString = null) {
+        const token = ++this._loadToken
         const selectedMonth =
             selectedMonthString ||
             document
                 .getElementById('home-month-display')
                 .textContent.replace(' / ', '-')
 
-        const year = parseInt(selectedMonth.split('-')[0])
-        const month = parseInt(selectedMonth.split('-')[1]) - 1
+        const year = parseInt(selectedMonth.split('-')[0], 10)
+        const month = parseInt(selectedMonth.split('-')[1], 10) - 1
         const { startDate, endDate } = getMonthRange(year, month)
 
         const [stats, allRecords] = await Promise.all([
             this.app.dataService.getStatistics(startDate, endDate, null, true), // Exclude transfers from totals
             this.app.dataService.getRecords(),
         ])
+        if (token !== this._loadToken) return
         const recentRecords = allRecords.slice(0, 5)
 
         const balanceCardTitle = document.querySelector(
@@ -265,9 +269,17 @@ export class HomePage {
                 .join('')
         }
 
-        this.loadBudgetWidget(selectedMonth)
-        this.loadDebtSummary()
-        this.loadGroupBalance()
+        await Promise.all([
+            this.loadBudgetWidget(selectedMonth).catch(e =>
+                console.warn('Failed to load budget widget:', e)
+            ),
+            this.loadDebtSummary().catch(e =>
+                console.warn('Failed to load debt summary:', e)
+            ),
+            this.loadGroupBalance().catch(e =>
+                console.warn('Failed to load group balance:', e)
+            ),
+        ])
     }
 
     async loadGroupBalance() {
@@ -410,6 +422,7 @@ export class HomePage {
     }
 
     async loadBudgetWidget(targetMonth = null) {
+        const token = ++this._budgetToken
         const container = document.getElementById('budget-widget-container')
         if (!container) return
         const selectedMonth =
@@ -420,8 +433,10 @@ export class HomePage {
                 ?.replace('/', '-')
                 ?.trim() ||
             null
-        container.innerHTML =
+        const html =
             await this.app.budgetManager.renderBudgetWidget(selectedMonth)
+        if (token !== this._budgetToken || !container.isConnected) return
+        container.innerHTML = html
         // Re-bind events for the new widget content
         const editBudgetBtn = document.getElementById('edit-budget-btn')
         if (editBudgetBtn) {
@@ -543,15 +558,18 @@ export class HomePage {
                         : 'text-wabi-primary'
                     const opacityClass = isHidden ? 'opacity-50' : ''
 
+                    const safeId = escapeHTML(String(id))
+                    const safeName = escapeHTML(String(name))
+
                     return `
-                   <div class="sortable-item flex items-center justify-between p-3 bg-wabi-bg rounded-lg border border-wabi-border mb-2 transition-all ${opacityClass}" data-id="${id}">
+                   <div class="sortable-item flex items-center justify-between p-3 bg-wabi-bg rounded-lg border border-wabi-border mb-2 transition-all ${opacityClass}" data-id="${safeId}">
                        <div class="flex items-center gap-2">
                            <div class="drag-handle cursor-grab text-wabi-text-secondary px-1 touch-none shrink-0">
                                 <i class="fa-solid fa-grip-vertical"></i>
                            </div>
-                           <span class="font-medium text-wabi-text-primary">${name}</span>
+                           <span class="font-medium text-wabi-text-primary">${safeName}</span>
                        </div>
-                       <button class="toggle-hide-btn p-2 hover:bg-wabi-surface rounded-md transition-colors ${eyeColor}" data-id="${id}">
+                       <button class="toggle-hide-btn p-2 hover:bg-wabi-surface rounded-md transition-colors ${eyeColor}" data-id="${safeId}">
                            <i class="fa-solid ${eyeIcon}"></i>
                        </button>
                    </div>

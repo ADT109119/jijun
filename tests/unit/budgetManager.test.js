@@ -55,6 +55,12 @@ vi.mock('../../src/js/utils.js', () => ({
         /^(fas|far|fab|fa-solid|fa-regular|fa-brands)\s+fa-[a-zA-Z0-9-]+$/.test(icon.trim())
             ? icon.trim()
             : fallback,
+    safeJsonParse: str =>
+        JSON.parse(str, (k, v) =>
+            k === '__proto__' || k === 'constructor' || k === 'prototype'
+                ? undefined
+                : v
+        ),
 }))
 
 import { BudgetManager } from '../../src/js/budgetManager.js'

@@ -4,7 +4,7 @@
  * 直接操作 SQLite DB（不需啟動 server），供 docker exec / 本機管理帳號使用。
  * 需 Node.js >= 22.5（node:sqlite）。
  *
- * 用法（皆需 SELF_HOST_ADMIN_TOKEN 環境變數）：
+ * 用法（可透過 SELF_HOST_DB_PATH 指定 SQLite DB，預設 ./data/jijun.db）：
  *   node src/admin-cli.js list
  *   node src/admin-cli.js create --username bob --pin secret123
  *   node src/admin-cli.js reset-pin --username bob --pin newsecret
@@ -19,7 +19,6 @@
  */
 
 import { SqliteStore } from './db.js'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
 // 壓掉 node:sqlite 的 ExperimentalWarning（CLI 體驗）
@@ -30,10 +29,6 @@ process.on('warning', w => {
 })
 
 const USERNAME_RE = /^[a-zA-Z0-9_-]{2,32}$/
-
-function sha256Hex(input) {
-    return createHash('sha256').update(String(input)).digest('hex')
-}
 
 // PIN 派生與 server 端一致（scrypt；auth.js 為共用實作）
 const { hashPin } = await import('./auth.js')
@@ -107,8 +102,8 @@ async function main() {
             if (!USERNAME_RE.test(args.username || '')) {
                 fail('username 需 2-32 字元（英數字/_/-）')
             }
-            if (!args.pin || args.pin.length < 4 || args.pin.length > 64) {
-                fail('PIN 需 4-64 字元')
+            if (!args.pin || args.pin.length < 4 || args.pin.length > 128) {
+                fail('PIN 需 4-128 字元')
             }
             const existing = await store.getUserByUsername(args.username)
             if (existing) fail(`username "${args.username}" 已存在`)
@@ -125,8 +120,8 @@ async function main() {
             if (!USERNAME_RE.test(args.username || '')) {
                 fail('username 需 2-32 字元（英數字/_/-）')
             }
-            if (!args.pin || args.pin.length < 4 || args.pin.length > 64) {
-                fail('PIN 需 4-64 字元')
+            if (!args.pin || args.pin.length < 4 || args.pin.length > 128) {
+                fail('PIN 需 4-128 字元')
             }
             const target = await store.getUserByUsername(args.username)
             if (!target) fail(`找不到帳號 "${args.username}"`)
@@ -149,7 +144,10 @@ async function main() {
             break
         }
         case 'set-register': {
-            const enable = !!args.enable
+            if (Boolean(args.enable) === Boolean(args.disable)) {
+                fail('set-register 必須明確指定 --enable 或 --disable 其中之一')
+            }
+            const enable = Boolean(args.enable)
             await store.setMeta('allow_register', enable ? '1' : '0')
             console.log(`✅ 公開註冊已${enable ? '開啟' : '關閉'}（DB 覆寫，優先於 env；重啟後仍生效）`)
             break

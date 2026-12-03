@@ -108,7 +108,10 @@ export class EasyAccountingApp {
             }
         })
 
-        this.init()
+        this.init().catch(err => {
+            console.error('App init 未捕捉錯誤:', err)
+            this.showInitFailureScreen(err)
+        })
     }
 
     async init() {
@@ -147,8 +150,8 @@ export class EasyAccountingApp {
             console.error('欠款紀錄完整性檢查失敗:', e)
         }
 
-        // 並行初始化無相依關係的核心模組與服務
-        await Promise.all([
+        // 並行初始化無相依關係的核心模組與服務（單一服務失敗不阻塞路由啟動）
+        const initResults = await Promise.allSettled([
             this.themeManager.init(),
             this.categoryManager.init(),
             this.budgetManager.loadBudget(),
@@ -157,18 +160,33 @@ export class EasyAccountingApp {
             this.syncService.init(),
             this.notificationService.init(),
         ])
+        for (const r of initResults) {
+            if (r.status === 'rejected') {
+                console.error('部分核心服務初始化失敗:', r.reason)
+            }
+        }
 
-        const advancedModeSetting = await this.dataService.getSetting(
-            'advancedAccountModeEnabled'
-        )
-        this.advancedModeEnabled = !!advancedModeSetting?.value
-        if (this.advancedModeEnabled) {
-            await this.dataService.deduplicateAccounts()
-            this.accounts = await this.dataService.getAccounts()
-        } else {
+        try {
+            const advancedModeSetting = await this.dataService.getSetting(
+                'advancedAccountModeEnabled'
+            )
+            this.advancedModeEnabled = !!advancedModeSetting?.value
+            if (this.advancedModeEnabled) {
+                await this.dataService.deduplicateAccounts()
+                this.accounts = await this.dataService.getAccounts()
+            } else {
+                this.accounts = []
+            }
+        } catch (e) {
+            console.error('帳戶設定初始化失敗:', e)
             this.accounts = []
         }
-        await this.dataService.deduplicateContacts()
+
+        try {
+            await this.dataService.deduplicateContacts()
+        } catch (e) {
+            console.error('聯絡人去重失敗:', e)
+        }
 
         this.registerServiceWorker()
         this.setupOfflineBanner()
@@ -317,30 +335,44 @@ export class EasyAccountingApp {
                 });
 
                 // 處理冷啟動 Deep Link (從 Widget 啟動)
-                App.getLaunchUrl().then((launchUrlObj) => {
-                    if (launchUrlObj && launchUrlObj.url) {
-                        this.handleDeepLink(launchUrlObj.url);
-                    }
-                });
+                App.getLaunchUrl()
+                    .then(launchUrlObj => {
+                        if (launchUrlObj && launchUrlObj.url) {
+                            this.handleDeepLink(launchUrlObj.url)
+                        }
+                    })
+                    .catch(err => {
+                        console.warn('取得啟動 Deep Link 失敗:', err)
+                    })
 
                 // 處理熱啟動 Deep Link (從 Widget 喚醒)
-                App.addListener('appUrlOpen', (event) => {
+                App.addListener('appUrlOpen', event => {
                     if (event && event.url) {
-                        this.handleDeepLink(event.url);
+                        this.handleDeepLink(event.url)
                     }
-                });
-            });
+                })
+            }).catch(err => {
+                console.warn('載入 @capacitor/app 失敗:', err)
+            })
 
             // 初始化時更新一次 Widget 資料
             if (['home', 'records'].includes(window.location.hash.replace('#', '') || 'home')) {
-                updateAndroidWidget(this.dataService, this.budgetManager);
+                Promise.resolve(
+                    updateAndroidWidget(this.dataService, this.budgetManager)
+                ).catch(err => {
+                    console.warn('更新 Android Widget 失敗:', err)
+                })
             }
         }
 
         // 每次渲染頁面完成後，同步更新 Widget 資料
         this.pluginManager.registerHook('onPageRenderAfter', (pageName) => {
             if (['home', 'records'].includes(pageName)) {
-                updateAndroidWidget(this.dataService, this.budgetManager);
+                Promise.resolve(
+                    updateAndroidWidget(this.dataService, this.budgetManager)
+                ).catch(err => {
+                    console.warn('更新 Android Widget 失敗:', err)
+                })
             }
 
             // 處理小工具捷徑分類自動選取
@@ -409,11 +441,16 @@ export class EasyAccountingApp {
      * @param {string} categoryId 
      */
     autoSelectCategoryOnAddPage(categoryId) {
-        const btn = document.querySelector(`.category-button[data-category-id="${categoryId}"]`);
+        const targetId = String(categoryId ?? '')
+        const btn = Array.from(
+            document.querySelectorAll('.category-button')
+        ).find(el => el.dataset.categoryId === targetId)
         if (btn) {
-            btn.click();
+            btn.click()
         } else {
-            console.warn(`Category button for categoryId "${categoryId}" not found.`);
+            console.warn(
+                `Category button for categoryId "${categoryId}" not found.`
+            )
         }
     }
 
@@ -423,6 +460,26 @@ export class EasyAccountingApp {
         const recurringTxs = await this.dataService.getRecurringTransactions({
             allLedgers: true,
         })
+        if (!recurringTxs || recurringTxs.length === 0) return
+
+        // 預取一次所有 records 建立去重索引，消除迴圈內 N+1 全表掃描
+        let firedKeys = null
+        const hasUuidTx = recurringTxs.some(tx => Boolean(tx.uuid))
+        if (hasUuidTx) {
+            try {
+                const allRecords = await this.dataService.db.getAll('records')
+                firedKeys = new Set()
+                for (const r of allRecords) {
+                    if (r.recurringTransactionUuid && r.date) {
+                        firedKeys.add(
+                            `${r.recurringTransactionUuid}|${r.date}`
+                        )
+                    }
+                }
+            } catch (_) {
+                firedKeys = null
+            }
+        }
 
         for (const tx of recurringTxs) {
             try {
@@ -457,20 +514,10 @@ export class EasyAccountingApp {
                     }
 
                     // ── 跨裝置去重：檢查該期是否已被其他裝置產生過紀錄 ──
-                    // 先檢查帶有 recurringTransactionUuid 的紀錄（P01 修復）
                     let alreadyFired = false
                     if (tx.uuid) {
-                        try {
-                            const allRecords = await this.dataService.db.getAll(
-                                'records'
-                            )
-                            alreadyFired = allRecords.some(
-                                r =>
-                                    r.recurringTransactionUuid === tx.uuid &&
-                                    r.date === nextDueDate
-                            )
-                        } catch (_) {
-                            // Fallback: 如果 db 訪問失敗，保守地跳過
+                        if (firedKeys === null) {
+                            // Fallback: 如果預取 db 訪問失敗，保守地跳過此期避免重複入帳
                             console.warn(
                                 '[Recurring] 無法檢查重複，跳過此期:',
                                 tx.uuid,
@@ -484,6 +531,9 @@ export class EasyAccountingApp {
                             )
                             continue
                         }
+                        alreadyFired = firedKeys.has(
+                            `${tx.uuid}|${nextDueDate}`
+                        )
                     }
 
                     // 若仍未找到，再檢查舊紀錄（無 recurringTransactionUuid，靠 date + amount + category + accountId 匹配）
@@ -519,6 +569,9 @@ export class EasyAccountingApp {
                         recurringTransactionUuid: tx.uuid || null,
                     }
                     await this.dataService.addRecord(newRecord)
+                    if (tx.uuid && firedKeys) {
+                        firedKeys.add(`${tx.uuid}|${nextDueDate}`)
+                    }
 
                     // Calculate the next due date for the next iteration
                     nextDueDate = calculateNextDueDate(
@@ -923,8 +976,8 @@ export class EasyAccountingApp {
                     應用程式無法開啟資料庫。你的資料<strong>可能仍然存在</strong>於裝置中，
                     通常重新載入即可恢復。
                 </p>
-                <p class="text-xs text-gray-500 mb-4 break-words">${blocked}</p>
-                <p class="text-xs text-gray-400 mb-5 font-mono break-words">${detail}</p>
+                <p class="text-xs text-gray-500 mb-4 break-words">${escapeHTML(blocked)}</p>
+                <p class="text-xs text-gray-400 mb-5 font-mono break-words">${escapeHTML(String(detail))}</p>
                 <div class="flex gap-3 justify-center">
                     <button id="init-failure-reload"
                         class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700">
@@ -947,11 +1000,24 @@ export class EasyAccountingApp {
     }
 
     async registerServiceWorker() {
-        if ('serviceWorker' in navigator) {
+        if (!('serviceWorker' in navigator)) return
+        // Capacitor 原生 App 資產已隨 APK 打包於本地 WebView，停用並清除既有 SW 以免誤攔截或造成更新後舊快取殘留
+        const isNative =
+            typeof window !== 'undefined' &&
+            window.Capacitor?.isNativePlatform?.() === true
+        if (isNative) {
             try {
-                const registration =
-                    await navigator.serviceWorker.register('/serviceWorker.js')
-                console.log('Service Worker registered')
+                const regs = await navigator.serviceWorker.getRegistrations()
+                await Promise.all(regs.map(reg => reg.unregister()))
+            } catch (e) {
+                console.warn('清理原生環境舊 Service Worker 失敗:', e)
+            }
+            return
+        }
+        try {
+            const registration =
+                await navigator.serviceWorker.register('/serviceWorker.js')
+            console.log('Service Worker registered')
 
                 // Listen for controller change to reload the page
                 let refreshing = false
@@ -990,9 +1056,8 @@ export class EasyAccountingApp {
                         }
                     })
                 })
-            } catch (error) {
-                console.error('Service Worker registration failed:', error)
-            }
+        } catch (error) {
+            console.error('Service Worker registration failed:', error)
         }
     }
 
@@ -1124,7 +1189,7 @@ export class EasyAccountingApp {
                             l => `
                         <button class="ledger-switch-item w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors
                             ${l.id === activeLedgerId ? 'bg-wabi-primary/10 border border-wabi-primary/30' : 'hover:bg-wabi-bg border border-transparent'}"
-                            data-id="${l.id}">
+                            data-id="${escapeHTML(String(l.id))}">
                             <div class="flex items-center justify-center rounded-lg text-white shrink-0 size-9 text-sm shadow-sm" style="background-color: ${/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(l.color) ? l.color : '#334A52'}">
                                 <i class="${/^fa-(solid|regular|brands)\s+fa-[a-zA-Z0-9-]+$/.test(l.icon) ? l.icon : 'fa-solid fa-book'}"></i>
                             </div>

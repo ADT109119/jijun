@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import legacy from '@vitejs/plugin-legacy'
 import { readFileSync, writeFileSync, readdirSync } from 'fs'
 import { resolve } from 'path'
@@ -19,64 +19,74 @@ const adConfig = pkg.adConfig || {}
  *    （斷網/離線存活不再依賴瀏覽器 HTTP cache TTL）
  */
 function serviceWorkerVersionPlugin() {
+    let outDir = 'dist'
     return {
         name: 'sw-version-inject',
-        writeBundle(options) {
-            const outDir = options.dir || 'dist'
+        apply: 'build',
+        configResolved(config) {
+            outDir = config.build?.outDir || 'dist'
+        },
+        closeBundle() {
             const swPath = resolve(outDir, 'serviceWorker.js')
             const indexPath = resolve(outDir, 'index.html')
-            try {
-                const indexHtml = readFileSync(indexPath, 'utf-8')
+            const indexHtml = readFileSync(indexPath, 'utf-8')
 
-                // BUILD_HASH：index.html 內容的短 hash（build 變更即變）
-                const buildHash =
-                    createHash('sha256').update(indexHtml).digest('hex').slice(0, 8)
+            // BUILD_HASH：index.html 內容的短 hash（build 變更即變）
+            const buildHash = createHash('sha256')
+                .update(indexHtml)
+                .digest('hex')
+                .slice(0, 8)
 
-                // 解析 index.html 引用的本地首屏資源：
-                // - /assets/*（js/css/legacy 鏈，build 產物）
-                // 這些進 precache → 離線存活不依賴 HTTP cache
-                const assetUrls = new Set()
-                const refRe = /(?:src|href)="(\/[^"#][^"]*)"/g
-                let m
-                while ((m = refRe.exec(indexHtml)) !== null) {
-                    const url = m[1]
-                    if (url.startsWith('/assets/')) {
-                        assetUrls.add(url)
-                    }
+            // 解析 index.html 引用的本地首屏資源：
+            // - /assets/*（js/css/legacy 鏈，build 產物）
+            // 這些進 precache → 離線存活不依賴 HTTP cache
+            const assetUrls = new Set()
+            const refRe = /(?:src|href)="(\/[^"#][^"]*)"/g
+            let m
+            while ((m = refRe.exec(indexHtml)) !== null) {
+                const url = m[1]
+                if (url.startsWith('/assets/')) {
+                    assetUrls.add(url)
                 }
-
-                // 本地字體 woff2（Font Awesome + @fontsource Inter/Noto Sans TC）：
-                // 被 CSS url() 引用、不在 index.html 裡，需從 dist/assets/ 掃描補進
-                // precache，讓「裝完 PWA 即可離線顯示正確字體」（woff 舊版備援不預載）。
-                const assetsDir = resolve(outDir, 'assets')
-                for (const f of readdirSync(assetsDir)) {
-                    if (f.endsWith('.woff2')) assetUrls.add(`/assets/${f}`)
-                }
-
-                // 寫出 precache manifest（SW install 時 fetch 這個檔）
-                writeFileSync(
-                    resolve(outDir, 'precachemanifest.json'),
-                    JSON.stringify({ version: APP_VERSION, buildHash, assets: [...assetUrls] }, null, 2),
-                    'utf-8'
-                )
-
-                // 注入 SW 版本號 + build hash
-                let content = readFileSync(swPath, 'utf-8')
-                content = content.replace(
-                    /const APP_VERSION = '.*?'/,
-                    `const APP_VERSION = '${APP_VERSION}'`
-                )
-                content = content.replace(
-                    /const BUILD_HASH = '.*?'/,
-                    `const BUILD_HASH = '${buildHash}'`
-                )
-                writeFileSync(swPath, content, 'utf-8')
-                console.log(
-                    `✅ Service Worker 已注入 v${APP_VERSION} / build ${buildHash}（precache ${assetUrls.size} 個本機 assets）`
-                )
-            } catch (e) {
-                // dev 模式下不會有 dist 產物，靜默忽略
             }
+
+            // 本地字體 woff2（Font Awesome + @fontsource Inter/Noto Sans TC）：
+            // 被 CSS url() 引用、不在 index.html 裡，需從 dist/assets/ 掃描補進
+            // precache，讓「裝完 PWA 即可離線顯示正確字體」（woff 舊版備援不預載）。
+            const assetsDir = resolve(outDir, 'assets')
+            for (const f of readdirSync(assetsDir)) {
+                if (f.endsWith('.woff2')) assetUrls.add(`/assets/${f}`)
+            }
+
+            // 寫出 precache manifest（SW install 時 fetch 這個檔）
+            writeFileSync(
+                resolve(outDir, 'precachemanifest.json'),
+                JSON.stringify(
+                    {
+                        version: APP_VERSION,
+                        buildHash,
+                        assets: [...assetUrls],
+                    },
+                    null,
+                    2
+                ),
+                'utf-8'
+            )
+
+            // 注入 SW 版本號 + build hash
+            let content = readFileSync(swPath, 'utf-8')
+            content = content.replace(
+                /const APP_VERSION = '.*?'/,
+                `const APP_VERSION = '${APP_VERSION}'`
+            )
+            content = content.replace(
+                /const BUILD_HASH = '.*?'/,
+                `const BUILD_HASH = '${buildHash}'`
+            )
+            writeFileSync(swPath, content, 'utf-8')
+            console.log(
+                `✅ Service Worker 已注入 v${APP_VERSION} / build ${buildHash}（precache ${assetUrls.size} 個本機 assets）`
+            )
         },
     }
 }
@@ -165,9 +175,6 @@ export default defineConfig({
         devDefinePlugin(defines),
     ],
     define: defines,
-    legacy: {
-        skipWebSocketTokenCheck: true,
-    },
     build: {
         outDir: 'dist',
         assetsDir: 'assets',
@@ -182,7 +189,7 @@ export default defineConfig({
         port: 3000,
         open: true,
         fs: {
-            allow: ['..', '../..'],
+            allow: [searchForWorkspaceRoot(process.cwd())],
         },
     },
     test: {

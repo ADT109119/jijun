@@ -1,6 +1,16 @@
 // 預算管理模組
-import { formatCurrency, getDateRange, getMonthRange, showToast, escapeHTML, getSafeIconClass } from './utils.js'
+import {
+    formatCurrency,
+    getDateRange,
+    getMonthRange,
+    showToast,
+    escapeHTML,
+    getSafeIconClass,
+    safeJsonParse,
+} from './utils.js'
 import Sortable from 'sortablejs'
+
+const DANGEROUS_BUDGET_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 export class BudgetManager {
     constructor(dataService) {
@@ -11,6 +21,7 @@ export class BudgetManager {
         this.excludedBudgetCategories = []
         // #AB4：月預算目前選擇的月份偏移（0 = 本月，1 = 下月，可選未來月份預覽）
         this.budgetMonthOffset = 0
+        this._budgetSortable = null
     }
 
     async loadBudget() {
@@ -75,17 +86,32 @@ export class BudgetManager {
                     const parsedBudget = parseFloat(monthlyBudget)
                     this.currentBudget = isNaN(parsedBudget) ? 0 : parsedBudget
 
-                    const rawCategoryBudgets = categoryBudgets || {}
+                    const rawCategoryBudgets =
+                        categoryBudgets && typeof categoryBudgets === 'object'
+                            ? categoryBudgets
+                            : {}
                     this.categoryBudgets = {}
                     for (const [catId, val] of Object.entries(rawCategoryBudgets)) {
+                        if (DANGEROUS_BUDGET_KEYS.has(catId)) continue
                         const parsedVal = parseFloat(val)
                         this.categoryBudgets[catId] = isNaN(parsedVal) ? 0 : parsedVal
                     }
 
-                    this.categoryBudgetOrder =
-                        categoryBudgetOrder || Object.keys(this.categoryBudgets)
-                    
-                    const rawExcluded = excludedBudgetCategories || []
+                    this.categoryBudgetOrder = Array.isArray(categoryBudgetOrder)
+                        ? categoryBudgetOrder.filter(
+                              id =>
+                                  typeof id === 'string' &&
+                                  !DANGEROUS_BUDGET_KEYS.has(id)
+                          )
+                        : Object.keys(this.categoryBudgets)
+
+                    const rawExcluded = Array.isArray(excludedBudgetCategories)
+                        ? excludedBudgetCategories.filter(
+                              id =>
+                                  typeof id === 'string' &&
+                                  !DANGEROUS_BUDGET_KEYS.has(id)
+                          )
+                        : []
                     this.excludedBudgetCategories = [...new Set(rawExcluded)]
 
                     try {
@@ -126,26 +152,47 @@ export class BudgetManager {
             const parsedBudget = budget ? parseFloat(budget) : 0
             this.currentBudget = isNaN(parsedBudget) ? 0 : parsedBudget
 
+            const parseJsonField = (raw, fallback) => {
+                if (!raw) return fallback
+                try {
+                    return safeJsonParse(raw) ?? fallback
+                } catch (e) {
+                    console.warn('解析本機預算設定欄位失敗，改用預設值:', e)
+                    return fallback
+                }
+            }
+
             const categoryBudgetsRaw = readBudgetItem('categoryBudgets')
-            const parsedCats = categoryBudgetsRaw
-                ? JSON.parse(categoryBudgetsRaw)
-                : {}
+            const parsedCats = parseJsonField(categoryBudgetsRaw, {})
             this.categoryBudgets = {}
-            for (const [catId, val] of Object.entries(parsedCats)) {
-                const parsedVal = parseFloat(val)
-                this.categoryBudgets[catId] = isNaN(parsedVal) ? 0 : parsedVal
+            if (parsedCats && typeof parsedCats === 'object' && !Array.isArray(parsedCats)) {
+                for (const [catId, val] of Object.entries(parsedCats)) {
+                    if (DANGEROUS_BUDGET_KEYS.has(catId)) continue
+                    const parsedVal = parseFloat(val)
+                    this.categoryBudgets[catId] = isNaN(parsedVal) ? 0 : parsedVal
+                }
             }
 
             const categoryBudgetOrderRaw = readBudgetItem('categoryBudgetOrder')
-            this.categoryBudgetOrder = categoryBudgetOrderRaw
-                ? JSON.parse(categoryBudgetOrderRaw)
+            const parsedOrder = parseJsonField(categoryBudgetOrderRaw, null)
+            this.categoryBudgetOrder = Array.isArray(parsedOrder)
+                ? parsedOrder.filter(
+                      id =>
+                          typeof id === 'string' &&
+                          !DANGEROUS_BUDGET_KEYS.has(id)
+                  )
                 : Object.keys(this.categoryBudgets)
 
             const excludedBudgetCategoriesRaw = readBudgetItem(
                 'excludedBudgetCategories'
             )
-            const rawExcluded = excludedBudgetCategoriesRaw
-                ? JSON.parse(excludedBudgetCategoriesRaw)
+            const parsedExcluded = parseJsonField(excludedBudgetCategoriesRaw, [])
+            const rawExcluded = Array.isArray(parsedExcluded)
+                ? parsedExcluded.filter(
+                      id =>
+                          typeof id === 'string' &&
+                          !DANGEROUS_BUDGET_KEYS.has(id)
+                  )
                 : []
             this.excludedBudgetCategories = [...new Set(rawExcluded)]
 
@@ -181,18 +228,30 @@ export class BudgetManager {
         try {
             const parsedAmount = parseFloat(amount)
             this.currentBudget = isNaN(parsedAmount) ? 0 : parsedAmount
-            if (categoryBudgets !== null) {
+            if (categoryBudgets !== null && typeof categoryBudgets === 'object') {
                 this.categoryBudgets = {}
                 for (const [catId, val] of Object.entries(categoryBudgets)) {
+                    if (DANGEROUS_BUDGET_KEYS.has(catId)) continue
                     const parsedVal = parseFloat(val)
                     this.categoryBudgets[catId] = isNaN(parsedVal) ? 0 : parsedVal
                 }
             }
-            if (categoryBudgetOrder !== null) {
-                this.categoryBudgetOrder = [...categoryBudgetOrder]
+            if (Array.isArray(categoryBudgetOrder)) {
+                this.categoryBudgetOrder = categoryBudgetOrder.filter(
+                    id =>
+                        typeof id === 'string' && !DANGEROUS_BUDGET_KEYS.has(id)
+                )
             }
-            if (excludedBudgetCategories !== null) {
-                this.excludedBudgetCategories = [...new Set(excludedBudgetCategories)]
+            if (Array.isArray(excludedBudgetCategories)) {
+                this.excludedBudgetCategories = [
+                    ...new Set(
+                        excludedBudgetCategories.filter(
+                            id =>
+                                typeof id === 'string' &&
+                                !DANGEROUS_BUDGET_KEYS.has(id)
+                        )
+                    ),
+                ]
             }
 
             let ledgerSuffix = ''
@@ -585,7 +644,7 @@ export class BudgetManager {
             categoryOptions += expenseCategories
                 .map(
                     c =>
-                        `<option value="${c.id}">${escapeHTML(c.name)}</option>`
+                        `<option value="${escapeHTML(String(c.id))}">${escapeHTML(c.name)}</option>`
                 )
                 .join('')
         }
@@ -654,7 +713,10 @@ export class BudgetManager {
             ...(this.categoryBudgetOrder || Object.keys(this.categoryBudgets)),
         ]
         let workingExcludedCategories = [...this.excludedBudgetCategories]
-        let sortableInstance = null
+        if (this._budgetSortable) {
+            this._budgetSortable.destroy()
+            this._budgetSortable = null
+        }
 
         // Render exclude categories list
         const renderExcludeCategoriesList = () => {
@@ -672,7 +734,7 @@ export class BudgetManager {
                     const item = document.createElement('label')
                     item.className = `flex items-center gap-2 p-2 rounded border cursor-pointer transition-colors ${isChecked ? 'bg-wabi-surface border-wabi-border' : 'border-wabi-border/30 hover:bg-wabi-surface'}`
                     item.innerHTML = `
-            <input type="checkbox" value="${cat.id}" ${isChecked ? 'checked' : ''} class="exclude-cat-checkbox accent-wabi-accent w-4 h-4 cursor-pointer">
+            <input type="checkbox" value="${escapeHTML(String(cat.id))}" ${isChecked ? 'checked' : ''} class="exclude-cat-checkbox accent-wabi-accent w-4 h-4 cursor-pointer">
             <div class="flex-shrink-0 w-5 text-center"><i class="${getSafeIconClass(cat.icon, 'fa-solid fa-circle-question')} text-wabi-text-secondary"></i></div>
             <span class="text-sm text-wabi-text-primary truncate">${escapeHTML(cat.name)}</span>
           `
@@ -716,12 +778,17 @@ export class BudgetManager {
             if (Object.keys(workingCategoryBudgets).length === 0) {
                 categoryBudgetsList.innerHTML =
                     '<div class="text-center text-sm text-wabi-text-secondary py-2">無設定分類預算</div>'
-                if (sortableInstance) {
-                    sortableInstance.destroy()
-                    sortableInstance = null
+                if (this._budgetSortable) {
+                    this._budgetSortable.destroy()
+                    this._budgetSortable = null
                 }
                 return
             }
+
+            const findBudgetRow = targetId =>
+                Array.from(
+                    categoryBudgetsList.querySelectorAll('.cat-budget-item-row')
+                ).find(el => el.dataset.id === String(targetId))
 
             // Incremental mode: update only changed items, preserve SortableJS
             if (!fullRebuild) {
@@ -731,7 +798,7 @@ export class BudgetManager {
                 // Remove items no longer in workingCategoryBudgets
                 currentIds.forEach(id => {
                     if (!targetIds.has(id)) {
-                        const row = categoryBudgetsList.querySelector(`.cat-budget-item-row[data-id="${id}"]`)
+                        const row = findBudgetRow(id)
                         if (row) row.remove()
                     }
                 })
@@ -746,12 +813,13 @@ export class BudgetManager {
                         if (cat) { catName = cat.name; catIcon = getSafeIconClass(cat.icon, 'fa-solid fa-circle-question') }
                     }
 
-                    let row = categoryBudgetsList.querySelector(`.cat-budget-item-row[data-id="${catId}"]`)
+                    let row = findBudgetRow(catId)
                     if (row) {
                         row.querySelector('.cat-budget-amt').value = workingCategoryBudgets[catId]
                         return
                     }
 
+                    const safeCatId = escapeHTML(String(catId))
                     row = document.createElement('div')
                     row.className = 'flex items-center gap-2 bg-wabi-surface p-2 rounded border border-wabi-border cat-budget-item-row'
                     row.dataset.id = catId
@@ -762,9 +830,9 @@ export class BudgetManager {
           <div class="flex-shrink-0 w-6 text-center"><i class="${catIcon} text-wabi-text-secondary"></i></div>
           <div class="flex-1 text-sm truncate w-16 text-wabi-text-primary">${escapeHTML(catName)}</div>
           <div class="flex-col w-28">
-            <input type="number" data-id="${catId}" value="${workingCategoryBudgets[catId]}" min="0" step="100" class="cat-budget-amt w-full bg-transparent border-b border-wabi-border focus:border-wabi-accent outline-none text-right px-1 py-1 text-sm text-wabi-text-primary">
+            <input type="number" data-id="${safeCatId}" value="${workingCategoryBudgets[catId]}" min="0" step="100" class="cat-budget-amt w-full bg-transparent border-b border-wabi-border focus:border-wabi-accent outline-none text-right px-1 py-1 text-sm text-wabi-text-primary">
           </div>
-          <button class="remove-cat-budget text-wabi-border hover:text-wabi-expense p-1 rounded transition-colors" data-id="${catId}">
+          <button class="remove-cat-budget text-wabi-border hover:text-wabi-expense p-1 rounded transition-colors" data-id="${safeCatId}">
             <i class="fas fa-times"></i>
           </button>
         `
@@ -835,6 +903,7 @@ export class BudgetManager {
                     }
                 }
 
+                const safeCatId = escapeHTML(String(catId))
                 const item = document.createElement('div')
                 item.className =
                     'flex items-center gap-2 bg-wabi-surface p-2 rounded border border-wabi-border cat-budget-item-row'
@@ -846,9 +915,9 @@ export class BudgetManager {
           <div class="flex-shrink-0 w-6 text-center"><i class="${catIcon} text-wabi-text-secondary"></i></div>
           <div class="flex-1 text-sm truncate w-16 text-wabi-text-primary">${escapeHTML(catName)}</div>
           <div class="flex-col w-28">
-            <input type="number" data-id="${catId}" value="${amount}" min="0" step="100" class="cat-budget-amt w-full bg-transparent border-b border-wabi-border focus:border-wabi-accent outline-none text-right px-1 py-1 text-sm text-wabi-text-primary">
+            <input type="number" data-id="${safeCatId}" value="${amount}" min="0" step="100" class="cat-budget-amt w-full bg-transparent border-b border-wabi-border focus:border-wabi-accent outline-none text-right px-1 py-1 text-sm text-wabi-text-primary">
           </div>
-          <button class="remove-cat-budget text-wabi-border hover:text-wabi-expense p-1 rounded transition-colors" data-id="${catId}">
+          <button class="remove-cat-budget text-wabi-border hover:text-wabi-expense p-1 rounded transition-colors" data-id="${safeCatId}">
             <i class="fas fa-times"></i>
           </button>
         `
@@ -885,10 +954,10 @@ export class BudgetManager {
                 })
 
             // Initialize SortableJS
-            if (sortableInstance) {
-                sortableInstance.destroy()
+            if (this._budgetSortable) {
+                this._budgetSortable.destroy()
             }
-            sortableInstance = new Sortable(categoryBudgetsList, {
+            this._budgetSortable = new Sortable(categoryBudgetsList, {
                 handle: '.sort-handle',
                 animation: 150,
                 ghostClass: 'opacity-50',
@@ -1061,6 +1130,10 @@ export class BudgetManager {
     }
 
     closeBudgetModal() {
+        if (this._budgetSortable) {
+            this._budgetSortable.destroy()
+            this._budgetSortable = null
+        }
         const modal = document.getElementById('budget-modal')
         if (modal) {
             modal.remove()

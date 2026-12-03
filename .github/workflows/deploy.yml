@@ -4,6 +4,10 @@ on:
     push:
         branches: [main]
 
+concurrency:
+    group: deploy-gh-pages
+    cancel-in-progress: false
+
 jobs:
     build:
         runs-on: ubuntu-latest
@@ -17,15 +21,25 @@ jobs:
         steps:
             - uses: actions/checkout@v4
 
-            # install node.js
+            # install node.js (pinned LTS 22 matching Vite 8 & server node:sqlite requirements)
             - uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
+                  cache: 'npm'
 
-            # Runs a single command using the runners shell
-            - name: install dependencies
-              run: npm install --legacy-peer-deps
+            - name: Install dependencies
+              run: npm ci --no-audit --no-fund
 
-            # Runs a single command using the runners shell
-            - name: try to build the project
+            - name: Lint
+              run: npm run lint
+
+            - name: Run frontend unit tests
+              run: npm test
+
+            - name: Run server tests
+              run: npm --prefix server test
+
+            - name: Build the project
               run: npm run build
               env:
                   VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}

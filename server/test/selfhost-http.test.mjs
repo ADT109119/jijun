@@ -117,6 +117,56 @@ try {
   check('HTTP push 200', push.status === 200 && push.json.total === 1, push.json)
   const pull = await get('/api/selfhost/pull', token)
   check('HTTP pull 有 1 裝置 1 變更', pull.status === 200 && JSON.parse(pull.text).devices.length === 1, pull.text)
+
+  // 405 Method Not Allowed 應附帶 CORS 標頭
+  const patchRes = await fetch(`http://127.0.0.1:${port}/api/health`, {
+    method: 'PATCH',
+    headers: { Origin: 'https://jijun.the-walking-fish.com' },
+  })
+  check('HTTP 405 回應附帶 Access-Control-Allow-Origin', patchRes.status === 405 && patchRes.headers.get('access-control-allow-origin') === '*', patchRes.status)
+
+  // 早期 401（無 auth 大於 64KB payload）應附帶 CORS 標頭
+  const bigUnauthRes = await fetch(`http://127.0.0.1:${port}/api/selfhost/push`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://jijun.the-walking-fish.com',
+    },
+    body: 'x'.repeat(70 * 1024),
+  })
+  check('HTTP 早期 401 回應附帶 CORS 標頭', bigUnauthRes.status === 401 && bigUnauthRes.headers.get('access-control-allow-origin') === '*', bigUnauthRes.status)
+
+  // 畸形 Host 標頭應回 400（而非 500）
+  const badHostStatus = await new Promise((resolveStatus, rejectStatus) => {
+    import('node:net').then(({ createConnection }) => {
+      const sock = createConnection(port, '127.0.0.1', () => {
+        sock.write('GET /api/health HTTP/1.1\r\nHost: bad host@evil\r\nConnection: close\r\n\r\n')
+      })
+      let raw = ''
+      sock.on('data', chunk => { raw += chunk.toString('utf8') })
+      sock.on('end', () => {
+        const m = raw.match(/^HTTP\/1\.1 (\d+)/)
+        resolveStatus(m ? Number(m[1]) : 0)
+      })
+      sock.on('error', rejectStatus)
+    })
+  })
+  check('畸形 Host 標頭回傳 400 Bad Request', badHostStatus === 400, badHostStatus)
+
+  // admin-cli.js set-register 缺少旗標時明確報錯退出
+  const adminCliPath = join(fileURLToPath(new URL('..', import.meta.url)), 'src', 'admin-cli.js')
+  const cliResult = await new Promise(resolveCli => {
+    execFile(
+      process.execPath,
+      [adminCliPath, 'set-register'],
+      {
+        cwd: workdir,
+        env: { ...process.env, SELF_HOST_DB_PATH: './data/test.db' },
+      },
+      err => resolveCli(err ? err.code || 1 : 0)
+    )
+  })
+  check('admin-cli set-register 未帶 --enable/--disable 回傳非零退出碼', cliResult !== 0, cliResult)
 } finally {
   child.kill('SIGTERM')
 }

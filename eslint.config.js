@@ -8,8 +8,7 @@
 import js from '@eslint/js';
 import globals from 'globals';
 
-// 原本 .eslintrc.json 的 globals 區塊（Vite define 注入點 + 第三方 SDK + 測試框架）
-const projectGlobals = {
+const browserProjectGlobals = {
     __APP_VERSION__: 'readonly',
     googletag: 'readonly',
     TimestampTrigger: 'readonly',
@@ -26,7 +25,9 @@ const projectGlobals = {
     __WEB_STORE_URL__: 'readonly',
     gapi: 'readonly',
     google: 'readonly',
-    // 舊 env.jest 殘留：本專案實際用 Vitest（vite.config.js test.globals = true 注入）
+};
+
+const vitestGlobals = {
     vi: 'readonly',
     describe: 'readonly',
     it: 'readonly',
@@ -36,8 +37,6 @@ const projectGlobals = {
     afterEach: 'readonly',
     beforeAll: 'readonly',
     afterAll: 'readonly',
-    // 舊 env.node 全域生效；src/js/utils.js 以 typeof process 守門做測試環境偵測（瀏覽器端不存在）
-    process: 'readonly'
 };
 
 export default [
@@ -59,22 +58,16 @@ export default [
     },
     js.configs.recommended,
     {
-        // 全專案共用規則（對應舊 .eslintrc.json rules 區塊）
-        // 專案為 ES Modules（package.json type=module + Vite import）
+        // 全專案共用規則（預設前端瀏覽器環境，避免 src/ 誤用 Node 全域變數）
         languageOptions: {
             ecmaVersion: 'latest',
             sourceType: 'module',
             globals: {
                 ...globals.browser,
-                ...globals.node,
-                ...projectGlobals
+                ...browserProjectGlobals
             }
         },
         rules: {
-            // ESLint 8 升級忠實遷移：ignoreRestSiblings:true 恢復 ESLint 8 預設（豁免
-            // `const { id, ...rest }` 剔除式解構慣用法，ESLint 9 起預設改 false 造成誤報潮）；
-            // args 維持預設 after-used；^_ 底線前綴=刻意未用（專案慣例 _url/_rid/_key，
-            // 9/22 改名時即為此意圖，補上 pattern 才生效）
             'no-unused-vars': ['warn', {
                 caughtErrors: 'none',
                 ignoreRestSiblings: true,
@@ -88,22 +81,55 @@ export default [
             'no-dupe-keys': 'error',
             'no-duplicate-case': 'error',
             'no-fallthrough': 'error',
-            // eqeqeq：容忍 `!= null` / `== null` 慣用法（同時涵蓋 null+undefined，
-            // 專案內 dataService/addPage/toolsSchema/server 均以此做空值防呆，改 === 會縮小語意）
             'eqeqeq': ['error', 'always', { null: 'ignore' }],
-            // 專案慣用 fire-and-forget 寫法 `catch (_) {}`（全專案 17+ 處），容忍空 catch；
-            // 其餘空區塊（if/for/try）仍照樣報錯
             'no-empty': ['error', { allowEmptyCatch: true }],
-            // === 非舊版行為的新推薦規則，維持遷移前零錯誤基線 ===
-            'no-useless-assignment': 'warn', // ESLint 9 新增 → warn：提示不阻斷，品質改善另行排程
-            'preserve-caught-error': 'off' // ESLint 9 新增 → off：syncService 8 處 throw 未帶 cause，屬改進項非遷移回歸
+            'no-useless-assignment': 'warn',
+            'preserve-caught-error': 'off'
+        }
+    },
+    {
+        // utils.js 以 typeof process 守門做 Vitest 環境偵測
+        files: ['src/js/utils.js'],
+        languageOptions: {
+            globals: {
+                ...globals.browser,
+                ...browserProjectGlobals,
+                process: 'readonly'
+            }
+        }
+    },
+    {
+        // Node.js 後端與根目錄建置設定檔：限定 Node globals，避免誤用 window/document
+        files: [
+            'server/**/*.js',
+            'server/**/*.mjs',
+            '*.config.js',
+            'scripts/**/*.js',
+            'scripts/**/*.mjs'
+        ],
+        languageOptions: {
+            globals: {
+                ...globals.node
+            }
+        }
+    },
+    {
+        // 測試檔：同時允許 jsdom browser + Node + Vitest globals
+        files: ['tests/**/*.js', 'tests/**/*.mjs'],
+        languageOptions: {
+            globals: {
+                ...globals.browser,
+                ...globals.node,
+                ...browserProjectGlobals,
+                ...vitestGlobals
+            }
         }
     },
     {
         // Service Worker：用自己的 SW global scope 環境（覆蓋主區塊的 window/document 假設）
         files: ['public/serviceWorker.js'],
         languageOptions: {
-            globals: { ...globals.serviceworker, ...projectGlobals }
+            globals: { ...globals.serviceworker, ...browserProjectGlobals }
         }
     }
 ];

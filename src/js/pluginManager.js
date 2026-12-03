@@ -1,4 +1,4 @@
-import { showToast } from './utils.js'
+import { showToast, escapeHTML } from './utils.js'
 import Chart from 'chart.js/auto'
 import { PluginStorage } from './pluginStorage.js'
 
@@ -7,12 +7,16 @@ export class PluginManager {
         this.dataService = dataService
         this.app = app
         this.plugins = new Map() // id -> pluginModule
+        this.pluginStorages = new Map() // pluginId -> PluginStorage
         this.customPages = new Map() // routeId -> { title, renderFn }
+        this.pageToPlugin = new Map() // routeId -> pluginId
         this.homeWidgets = new Map() // id -> renderFn
         this.widgetToPlugin = new Map() // widgetId -> pluginId (for name lookup)
         this.widgetOrder = []
         this.hiddenWidgets = []
         this.hooks = new Map() // hookName -> Set<callback>
+        this.pluginHooks = new Map() // pluginId -> Array<{ hookName, callback }>
+        this._qrDecoder = null
     }
 
     // ==================== 安全工具 ====================
@@ -107,7 +111,7 @@ export class PluginManager {
             ? {
                   showToast: (msg, type) => showToast(msg, type),
                   registerPage: (routeId, title, renderFn) =>
-                      this.registerPage(routeId, title, renderFn),
+                      this.registerPage(routeId, title, renderFn, pluginId),
                   registerHomeWidget: (id, renderFn) =>
                       this.registerHomeWidget(id, renderFn, pluginId),
                   navigateTo: hash => {
@@ -130,16 +134,52 @@ export class PluginManager {
 
         // ---- events（始終允許，為基礎能力）----
         const eventsApi = {
-            on: (hookName, callback) => this.registerHook(hookName, callback),
+            on: (hookName, callback) =>
+                this.registerHook(hookName, callback, pluginId),
             off: (hookName, callback) =>
-                this.unregisterHook(hookName, callback),
+                this.unregisterHook(hookName, callback, pluginId),
         }
 
         return {
             appName: 'Easy Accounting',
-            version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.1',
+            version:
+                typeof __APP_VERSION__ !== 'undefined'
+                    ? __APP_VERSION__
+                    : '2.1.9.3',
             activeLedgerId: () => this.dataService.activeLedgerId,
-            lib: { Chart: Chart },
+            lib: {
+                Chart: Chart,
+                decodeQrCanvas: async canvas => {
+                    const [
+                        { ZXingHtml5QrcodeDecoder },
+                        { Html5QrcodeSupportedFormats },
+                    ] = await Promise.all([
+                        import('html5-qrcode/esm/zxing-html5-qrcode-decoder'),
+                        import('html5-qrcode/esm/core'),
+                    ])
+                    if (!this._qrDecoder) {
+                        this._qrDecoder = new ZXingHtml5QrcodeDecoder(
+                            [Html5QrcodeSupportedFormats.QR_CODE],
+                            false,
+                            {
+                                log() {},
+                                warn() {},
+                                logError() {},
+                                logErrors() {},
+                            }
+                        )
+                    }
+                    try {
+                        const res = await this._qrDecoder.decodeAsync(canvas)
+                        return res?.text || null
+                    } catch (_) {
+                        return null
+                    }
+                },
+            },
+            utils: {
+                escapeHTML,
+            },
             storage,
             data: dataApi,
             ui: uiApi,
@@ -203,9 +243,6 @@ export class PluginManager {
 
         return `
       // ===== Plugin Sandbox =====
-      // 最先取得真正的全域物件（必須在 Function 被覆蓋前執行）
-      const _realGlobal = (new Function("return this"))();
-
       const localStorage = {
         getItem: () => { throw new Error("Access Denied: Please use context.storage.getItem()") },
         setItem: () => { throw new Error("Access Denied: Please use context.storage.setItem()") },
@@ -229,38 +266,43 @@ export class PluginManager {
       // 網路 API 阻擋（根據權限動態生成）
       ${networkBlock}
 
-      // 注意：Function/eval 透過 Proxy 攔截 window.Function / window.eval
-
-      const _windowProxyHandler = {
-        get(target, prop) {
-           if (prop === 'localStorage' || prop === 'sessionStorage' || prop === 'indexedDB') {
-               throw new Error("Access Denied: Please use context.storage");
-           }
-           if (prop === 'Function') {
-               throw new Error("Access Denied: Function constructor is not allowed in plugins.");
-           }
-           if (prop === 'eval') {
-               throw new Error("Access Denied: eval() is not allowed in plugins.");
-           }
-           if (prop === 'importScripts') {
-                throw new Error("Access Denied: importScripts() is not allowed in plugins.");
-           }
-           ${networkProxyBlock}
-           let value = Reflect.get(target, prop);
-           if (typeof value === 'function') {
-              return value.bind(target);
-           }
-           return value;
-        },
-        set(target, prop, value) {
-           if (prop === 'localStorage' || prop === 'sessionStorage' || prop === 'indexedDB') {
-                throw new Error("Access Denied: Cannot overwrite global storage");
-           }
-           return Reflect.set(target, prop, value);
-        }
-      };
-
-      const window = new Proxy(_realGlobal, _windowProxyHandler);
+      // 注意：使用 IIFE 封裝 _realGlobal，避免外掛詞法作用域直接存取真實全域物件；
+      // 並透過 Proxy 攔截 window.app / Function / eval / storage / network
+      const window = (() => {
+        const _realGlobal = (new Function("return this"))();
+        const _windowProxyHandler = {
+          get(target, prop) {
+             if (prop === 'app') {
+                 throw new Error("Access Denied: Direct app access is not allowed in plugins.");
+             }
+             if (prop === 'localStorage' || prop === 'sessionStorage' || prop === 'indexedDB') {
+                 throw new Error("Access Denied: Please use context.storage");
+             }
+             if (prop === 'Function') {
+                 throw new Error("Access Denied: Function constructor is not allowed in plugins.");
+             }
+             if (prop === 'eval') {
+                 throw new Error("Access Denied: eval() is not allowed in plugins.");
+             }
+             if (prop === 'importScripts') {
+                  throw new Error("Access Denied: importScripts() is not allowed in plugins.");
+             }
+             ${networkProxyBlock}
+             let value = Reflect.get(target, prop);
+             if (typeof value === 'function') {
+                return value.bind(target);
+             }
+             return value;
+          },
+          set(target, prop, value) {
+             if (prop === 'app' || prop === 'localStorage' || prop === 'sessionStorage' || prop === 'indexedDB') {
+                  throw new Error("Access Denied: Cannot overwrite global storage");
+             }
+             return Reflect.set(target, prop, value);
+          }
+        };
+        return new Proxy(_realGlobal, _windowProxyHandler);
+      })();
       const self = window;
       const globalThis = window;
       // ===== End Sandbox =====
@@ -286,6 +328,7 @@ export class PluginManager {
                 if (perms.includes('storage')) {
                     storage = new PluginStorage(pluginData.id, this.dataService)
                     await storage.init()
+                    this.pluginStorages.set(pluginData.id, storage)
                 }
 
                 const context = this.createPluginContext(
@@ -421,48 +464,131 @@ export class PluginManager {
         })
     }
 
+    /**
+     * 靜態萃取外掛原始碼中的 meta 區塊（不執行任何 JavaScript 程式碼），
+     * 確保在取得使用者權限同意前不會執行外掛頂層程式碼。
+     */
+    _extractStaticMeta(scriptContent, storePluginInfo = null) {
+        const meta = {}
+
+        if (typeof scriptContent === 'string') {
+            const match = /\bmeta\s*:\s*\{/.exec(scriptContent)
+            if (match) {
+                const startIdx = match.index + match[0].length - 1
+                let depth = 0
+                let inString = null
+                let escaped = false
+                let endIdx = -1
+
+                for (let i = startIdx; i < scriptContent.length; i++) {
+                    const ch = scriptContent[i]
+                    if (inString) {
+                        if (escaped) {
+                            escaped = false
+                        } else if (ch === '\\') {
+                            escaped = true
+                        } else if (ch === inString) {
+                            inString = null
+                        }
+                        continue
+                    }
+                    if (ch === "'" || ch === '"' || ch === '`') {
+                        inString = ch
+                    } else if (ch === '{') {
+                        depth++
+                    } else if (ch === '}') {
+                        depth--
+                        if (depth === 0) {
+                            endIdx = i
+                            break
+                        }
+                    }
+                }
+
+                if (endIdx > startIdx) {
+                    const metaBlock = scriptContent.slice(startIdx + 1, endIdx)
+                    const extractStringField = key => {
+                        const fieldRe = new RegExp(
+                            `(?:^|[,\\s])${key}\\s*:\\s*(?:'([^'\\\\]*(?:\\\\.[^'\\\\]*)*)'|"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)")`
+                        )
+                        const m = fieldRe.exec(metaBlock)
+                        return m ? (m[1] ?? m[2] ?? '') : undefined
+                    }
+                    for (const key of [
+                        'id',
+                        'name',
+                        'version',
+                        'description',
+                        'author',
+                        'icon',
+                    ]) {
+                        const val = extractStringField(key)
+                        if (val !== undefined) meta[key] = val
+                    }
+                    const permMatch = /\bpermissions\s*:\s*\[([^\]]*)\]/.exec(
+                        metaBlock
+                    )
+                    if (permMatch) {
+                        const perms = []
+                        const itemRe = /'([^']+)'|"([^"]+)"/g
+                        let pm
+                        while ((pm = itemRe.exec(permMatch[1])) !== null) {
+                            perms.push(pm[1] ?? pm[2])
+                        }
+                        meta.permissions = perms
+                    }
+                }
+            }
+        }
+
+        // 若有官方商店 metadata，補齊或優先採用商店資訊
+        if (storePluginInfo && typeof storePluginInfo === 'object') {
+            if (storePluginInfo.id) meta.id = storePluginInfo.id
+            if (storePluginInfo.name) meta.name = storePluginInfo.name
+            if (storePluginInfo.version) meta.version = storePluginInfo.version
+            if (storePluginInfo.description && !meta.description)
+                meta.description = storePluginInfo.description
+            if (storePluginInfo.author && !meta.author)
+                meta.author = storePluginInfo.author
+            if (storePluginInfo.icon) meta.icon = storePluginInfo.icon
+            if (Array.isArray(storePluginInfo.permissions))
+                meta.permissions = [...storePluginInfo.permissions]
+        }
+
+        return meta
+    }
+
     async installPlugin(file, storePluginInfo = null) {
         return new Promise((resolve, reject) => {
             const reader = new FileReader()
             reader.onload = async e => {
                 const scriptContent = e.target.result
 
-                // 驗證時也套用沙盒（驗證階段全面封鎖網路）
-                const sandboxedValidation = `
-               ${this._getSandboxWrapper([])}
-               ${scriptContent}
-             `
-                const blob = new Blob([sandboxedValidation], {
-                    type: 'text/javascript',
-                })
-                const url = URL.createObjectURL(blob)
-                let meta
-                try {
-                    // @ts-ignore
-                    /* @vite-ignore */
-                    const module = await import(url)
-                    meta = module.default?.meta || {}
-                } catch (err) {
-                    URL.revokeObjectURL(url)
-                    reject(new Error('無法解析插件檔案'))
-                    return
-                }
-                URL.revokeObjectURL(url)
+                // 1. 權限同意前僅作靜態 meta 解析，絕不執行外掛程式碼
+                const staticMeta = this._extractStaticMeta(
+                    scriptContent,
+                    storePluginInfo
+                )
 
-                // 取得權限清單（優先從商店資訊，否則從 meta）
-                const permissions =
-                    storePluginInfo?.permissions || meta.permissions || []
+                // 取得權限清單（優先從商店資訊，否則從靜態解析之 meta）
+                const permissions = Array.isArray(storePluginInfo?.permissions)
+                    ? [...storePluginInfo.permissions]
+                    : Array.isArray(staticMeta.permissions)
+                      ? [...staticMeta.permissions]
+                      : []
 
                 // 檢查是否為更新，並比對權限差異
                 let existingPlugin = null
-                try {
-                    const tx = this.dataService.db.transaction(
-                        'plugins',
-                        'readonly'
-                    )
-                    existingPlugin = await tx.store.get(meta.id)
-                } catch (e) {
-                    /* ignore */
+                if (staticMeta.id) {
+                    try {
+                        const tx = this.dataService.db.transaction(
+                            'plugins',
+                            'readonly'
+                        )
+                        existingPlugin = await tx.store.get(staticMeta.id)
+                    } catch (_) {
+                        /* ignore */
+                    }
                 }
 
                 if (existingPlugin) {
@@ -473,7 +599,10 @@ export class PluginManager {
                     if (newPerms.length > 0) {
                         // 有新增權限，需要使用者同意
                         const accepted = await this.showPermissionConsent(
-                            { ...meta, icon: storePluginInfo?.icon },
+                            {
+                                ...staticMeta,
+                                icon: storePluginInfo?.icon || staticMeta.icon,
+                            },
                             newPerms,
                             true // isUpdate flag
                         )
@@ -483,15 +612,45 @@ export class PluginManager {
                         }
                     }
                 } else {
-                    // 首次安裝：顯示完整權限同意
+                    // 首次安裝：顯示完整權限同意（尚未執行任何外掛程式碼）
                     const accepted = await this.showPermissionConsent(
-                        { ...meta, icon: storePluginInfo?.icon },
+                        {
+                            ...staticMeta,
+                            icon: storePluginInfo?.icon || staticMeta.icon,
+                        },
                         permissions
                     )
                     if (!accepted) {
                         reject(new Error('使用者取消安裝'))
                         return
                     }
+                }
+
+                // 2. 使用者同意後才以沙盒載入驗證模組語法與 export 結構
+                const sandboxedValidation = `
+               ${this._getSandboxWrapper([])}
+               ${scriptContent}
+             `
+                const blob = new Blob([sandboxedValidation], {
+                    type: 'text/javascript',
+                })
+                const url = URL.createObjectURL(blob)
+                let runtimeMeta
+                try {
+                    // @ts-ignore
+                    /* @vite-ignore */
+                    const module = await import(url)
+                    runtimeMeta = module.default?.meta || {}
+                } catch (err) {
+                    URL.revokeObjectURL(url)
+                    reject(new Error('無法解析插件檔案'))
+                    return
+                }
+                URL.revokeObjectURL(url)
+
+                const meta = {
+                    ...runtimeMeta,
+                    ...staticMeta,
                 }
 
                 const pluginData = {
@@ -526,17 +685,56 @@ export class PluginManager {
     }
 
     async uninstallPlugin(id) {
+        // 1. 呼叫外掛 destroy() 釋放 DOM / 監聽器
+        const plugin = this.plugins.get(id)
+        if (plugin && typeof plugin.destroy === 'function') {
+            try {
+                plugin.destroy()
+            } catch (e) {
+                console.warn(`Error destroying plugin ${id}:`, e)
+            }
+        }
+
+        // 2. 取消尚未落盤的 PluginStorage debounce 寫入（勿呼叫 destroy/flush 以免復活已刪除記錄）
+        const storage = this.pluginStorages.get(id)
+        if (storage) {
+            if (storage.saveTimeout) {
+                clearTimeout(storage.saveTimeout)
+                storage.saveTimeout = null
+            }
+            storage._dirty = false
+            this.pluginStorages.delete(id)
+        }
+
+        // 3. 清除該插件註冊的 homeWidgets、customPages 與 hooks
+        for (const [widgetId, pluginId] of this.widgetToPlugin.entries()) {
+            if (pluginId === id) {
+                this.widgetToPlugin.delete(widgetId)
+                this.homeWidgets.delete(widgetId)
+            }
+        }
+        this.homeWidgets.delete(id)
+
+        for (const [routeId, pluginId] of this.pageToPlugin.entries()) {
+            if (pluginId === id) {
+                this.pageToPlugin.delete(routeId)
+                this.customPages.delete(routeId)
+            }
+        }
+
+        const trackedHooks = this.pluginHooks.get(id)
+        if (trackedHooks) {
+            for (const { hookName, callback } of trackedHooks) {
+                this.unregisterHook(hookName, callback)
+            }
+            this.pluginHooks.delete(id)
+        }
+
+        // 4. 刪除 IndexedDB 紀錄與實例參照
         const tx = this.dataService.db.transaction('plugins', 'readwrite')
         await tx.store.delete(id)
         await tx.done
         this.plugins.delete(id)
-
-        // 清除該插件的所有 widget-to-plugin 對應
-        for (const [widgetId, pluginId] of this.widgetToPlugin.entries()) {
-            if (pluginId === id) {
-                this.widgetToPlugin.delete(widgetId)
-            }
-        }
 
         showToast('插件已移除，請重新整理頁面')
     }
@@ -546,13 +744,16 @@ export class PluginManager {
         return await tx.store.getAll()
     }
 
-    registerPage(routeId, title, renderFn) {
+    registerPage(routeId, title, renderFn, pluginId = null) {
         if (this.customPages.has(routeId)) {
             console.warn(
                 `Plugin page route '${routeId}' already exists. Overwriting.`
             )
         }
         this.customPages.set(routeId, { title, renderFn })
+        if (pluginId) {
+            this.pageToPlugin.set(routeId, pluginId)
+        }
         console.log(`Registered custom page: #${routeId}`)
     }
 
@@ -657,17 +858,35 @@ export class PluginManager {
         return null
     }
 
-    registerHook(hookName, callback) {
+    registerHook(hookName, callback, pluginId = null) {
         if (!this.hooks.has(hookName)) {
             this.hooks.set(hookName, new Set())
         }
         this.hooks.get(hookName).add(callback)
+        if (pluginId) {
+            if (!this.pluginHooks.has(pluginId)) {
+                this.pluginHooks.set(pluginId, [])
+            }
+            this.pluginHooks.get(pluginId).push({ hookName, callback })
+        }
         console.log(`Hook registered: ${hookName}`)
     }
 
-    unregisterHook(hookName, callback) {
+    unregisterHook(hookName, callback, pluginId = null) {
         if (this.hooks.has(hookName)) {
             this.hooks.get(hookName).delete(callback)
+        }
+        if (pluginId && this.pluginHooks.has(pluginId)) {
+            const list = this.pluginHooks
+                .get(pluginId)
+                .filter(
+                    item =>
+                        !(
+                            item.hookName === hookName &&
+                            item.callback === callback
+                        )
+                )
+            this.pluginHooks.set(pluginId, list)
         }
     }
 

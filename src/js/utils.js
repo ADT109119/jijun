@@ -439,7 +439,7 @@ export function formatDate(date, format = 'short') {
     }
 
     if (!dateObj || isNaN(dateObj.getTime())) {
-        return typeof date === 'string' ? date : ''
+        return ''
     }
 
     const weekdays = ['週日', '週一', '週二', '週三', '週四', '週五', '週六']
@@ -576,6 +576,52 @@ export function throttle(func, limit) {
     }
 }
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/**
+ * 安全的 JSON 解析，過濾可能造成原型鏈污染的危險鍵名
+ * @param {string} str - JSON 字串
+ * @returns {any} 解析結果
+ */
+export function safeJsonParse(str) {
+    return JSON.parse(str, (key, value) => {
+        if (DANGEROUS_KEYS.has(key)) return undefined
+        return value
+    })
+}
+
+/**
+ * 遞迴過濾物件中的原型鏈危險鍵名
+ * @param {any} value
+ * @returns {any}
+ */
+export function stripDangerousKeys(value) {
+    if (value === null || typeof value !== 'object') return value
+    if (value instanceof Date) return new Date(value.getTime())
+    if (Array.isArray(value)) return value.map(stripDangerousKeys)
+    const clean = {}
+    for (const key of Object.keys(value)) {
+        if (DANGEROUS_KEYS.has(key)) continue
+        clean[key] = stripDangerousKeys(value[key])
+    }
+    return clean
+}
+
+/**
+ * 財務金額四捨五入（消除 IEEE 754 浮點尾差並正規化 -0）
+ * @param {number|string} val - 數值
+ * @param {number} [decimals=2] - 小數位數
+ * @returns {number}
+ */
+export function roundMoney(val, decimals = 2) {
+    const num = Number(val)
+    if (!Number.isFinite(num)) return 0
+    const factor = Math.pow(10, decimals)
+    const rounded =
+        Math.round((num + Math.sign(num) * Number.EPSILON) * factor) / factor
+    return Object.is(rounded, -0) ? 0 : rounded
+}
+
 /**
  * 深拷貝對象
  * @param {any} obj - 要拷貝的對象
@@ -588,7 +634,10 @@ export function deepClone(obj) {
     if (typeof obj === 'object') {
         const clonedObj = {}
         for (const key in obj) {
-            if (Object.prototype.hasOwnProperty.call(obj, key)) {
+            if (
+                Object.prototype.hasOwnProperty.call(obj, key) &&
+                !DANGEROUS_KEYS.has(key)
+            ) {
                 clonedObj[key] = deepClone(obj[key])
             }
         }
@@ -1012,9 +1061,9 @@ export function calculateAmortizationProgress(plan) {
     const startDate = plan.startDate
     if (!startDate) return null
 
-    const periods = parseInt(plan.periods) || 0
+    const periods = parseInt(plan.periods, 10) || 0
     const completed = Math.min(
-        Math.max(parseInt(plan.completedPeriods) || 0, 0),
+        Math.max(parseInt(plan.completedPeriods, 10) || 0, 0),
         periods
     )
     const frequency = plan.frequency || 'monthly'
@@ -1280,18 +1329,22 @@ export function calculateEffectiveRecordAmount(record, debt, options = {}) {
 
     // 3. 智慧推算已還金額
     const paidFromPayments = Array.isArray(debt.payments)
-        ? debt.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+        ? roundMoney(
+              debt.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+          )
         : 0
 
     // 4. 智慧推算原始欠款額 originalDebt
-    let originalDebt = Number(
+    let originalDebt = roundMoney(
         debt.originalAmount ??
-        (paidFromPayments > 0 ? (Number(debt.amount || 0) + paidFromPayments) : null) ??
-        debt.amount ??
-        0
+            (paidFromPayments > 0
+                ? Number(debt.amount || 0) + paidFromPayments
+                : null) ??
+            debt.amount ??
+            0
     )
     if (originalDebt <= 0 && record.amount > 0) {
-        originalDebt = Number(record.amount)
+        originalDebt = roundMoney(record.amount)
     }
 
     // 5. 強化結清狀態判斷
@@ -1301,16 +1354,20 @@ export function calculateEffectiveRecordAmount(record, debt, options = {}) {
         debt.isSettled === true ||
         Boolean(debt.settledAt) ||
         isGroupSettled ||
-        (debt.remainingAmount !== undefined && Number(debt.remainingAmount) <= 0) ||
-        (debt.amount !== undefined && Number(debt.amount) <= 0 && (debt.remainingAmount === undefined || Number(debt.remainingAmount) <= 0)) ||
+        (debt.remainingAmount !== undefined &&
+            roundMoney(debt.remainingAmount) <= 0) ||
+        (debt.amount !== undefined &&
+            roundMoney(debt.amount) <= 0 &&
+            (debt.remainingAmount === undefined ||
+                roundMoney(debt.remainingAmount) <= 0)) ||
         (originalDebt > 0 && paidFromPayments >= originalDebt)
 
     // 6. 計算剩餘欠款
     let remainingDebt = isSettled
         ? 0
-        : Number(
+        : roundMoney(
               debt.remainingAmount ??
-              Math.max(0, originalDebt - paidFromPayments)
+                  Math.max(0, roundMoney(originalDebt - paidFromPayments))
           )
     if (remainingDebt < 0) remainingDebt = 0
 
@@ -1320,22 +1377,25 @@ export function calculateEffectiveRecordAmount(record, debt, options = {}) {
         if (isReceivable) {
             // 代墊支出：自負額 + 尚未還清之代墊款
             // 若代墊款已全額還清 (settled)，代墊支出全額歸零；若為合資墊付，精確保留自負額
-            const myExpense = Math.max(0, record.amount - originalDebt)
-            return myExpense + remainingDebt
+            const myExpense = Math.max(0, roundMoney(record.amount - originalDebt))
+            return roundMoney(myExpense + remainingDebt)
         } else {
             // 我欠別人 (借款支出)：已結清時計全額支出；未結清時計已還金額
-            const paidDebt = Math.max(0, originalDebt - remainingDebt)
+            const paidDebt = Math.max(0, roundMoney(originalDebt - remainingDebt))
             return isSettled ? record.amount : paidDebt
         }
     } else if (record.type === 'income') {
         if (isReceivable) {
             // 別人欠我而產生的收入紀錄：已回收金額 (已結清時計全額收入，未結清時計已收金額)
-            const paidDebt = Math.max(0, originalDebt - remainingDebt)
+            const paidDebt = Math.max(0, roundMoney(originalDebt - remainingDebt))
             return isSettled ? record.amount : paidDebt
         } else {
             // 我欠別人 (先收了別人的錢)：還清後不計入收入，部分還款則扣除已還部分
-            const paidDebt = Math.max(0, originalDebt - remainingDebt)
-            const effectiveIncome = Math.max(0, record.amount - paidDebt)
+            const paidDebt = Math.max(0, roundMoney(originalDebt - remainingDebt))
+            const effectiveIncome = Math.max(
+                0,
+                roundMoney(record.amount - paidDebt)
+            )
             return isSettled ? 0 : effectiveIncome
         }
     }

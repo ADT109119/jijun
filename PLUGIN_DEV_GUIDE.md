@@ -20,6 +20,9 @@ export default {
         // 插件初始化入口
         console.log('Plugin Initialized')
     },
+    destroy() {
+        // (選填) 插件卸載時清理 DOM、計時器或全域監聽器
+    },
 }
 ```
 
@@ -93,6 +96,12 @@ export default {
 - `on(hookName, callback)`: 註冊事件監聽器。
 - `off(hookName, callback)`: 移除事件監聽器。
 
+### `context.utils` 與 `context.lib` (New in v2.1.9.4)
+
+- `context.utils.escapeHTML(str)`: 將字串轉義為安全 HTML 實體，供組合 DOM 字串時防範 XSS。
+- `context.lib.Chart`: 內建 `Chart.js` 建構子。
+- `context.lib.decodeQrCanvas(canvas)`: 非同步離線 QR Code 解碼輔助函式（回傳字串或 `null`）。
+
 ### `context.storage` (New in v2.1.2.1, Upgrade in v2.1.4.4)
 
 為了確保插件資料的安全性與隔離性，插件 **無法** 直接存取全域的 `localStorage` 或 `IndexedDB`。請使用 `context.storage` 進行資料存取。每個插件都擁有受沙箱保護且獨立的儲存空間。
@@ -107,7 +116,7 @@ export default {
 > [!NOTE]
 > **儲存引擎升級 (v2.1.4.4+)**：底層已由同步 `localStorage` 升級為非同步 `IndexedDB` 儲存，大幅提升大數據存取效能。為保持向下相容性，本 API 透過記憶體快取 (In-Memory Cache) 相容層實作，**依然提供完全同步的操作體驗，開發者不需要將其改為 `await` 呼叫**。此外，內部快取已進行安全性強化，使用無原型鏈物件（`Object.create(null)`）防止屬性污染漏洞。
 >
-> 嘗試直接在插件中使用全域的 `window.localStorage`、`indexedDB` 或 `importScripts()` 將會拋出 `Access Denied` 錯誤（自 v2.1.6.2 起阻擋 `importScripts` 以防範外部腳本動態注入）。
+> 嘗試直接在插件中使用全域的 `window.localStorage`、`indexedDB`、`window.app` 或 `importScripts()` 將會拋出 `Access Denied` 錯誤（自 v2.1.6.2 起阻擋 `importScripts`，自 v2.1.9.4 起阻擋 `window.app` 並於授權前僅靜態解析 `meta`）。
 
 ## 3. 事件 Hook 列表
 

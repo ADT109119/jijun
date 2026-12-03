@@ -348,7 +348,7 @@ export class CategoryManager {
                 iconPreview.innerHTML = `<i class="${iconClass}"></i>`
                 selectedIcon = iconClass
                 // 清除預設圖標選擇
-                document.querySelectorAll('.icon-option').forEach(b => {
+                modal.querySelectorAll('.icon-option').forEach(b => {
                     b.classList.remove('border-primary', 'bg-blue-50')
                     b.classList.add('border-gray-300')
                 })
@@ -376,9 +376,9 @@ export class CategoryManager {
         const iconSelector = document.getElementById('icon-selector')
 
         const bindIconSelection = () => {
-            document.querySelectorAll('.icon-option').forEach(btn => {
+            modal.querySelectorAll('.icon-option').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    document.querySelectorAll('.icon-option').forEach(b => {
+                    modal.querySelectorAll('.icon-option').forEach(b => {
                         b.classList.remove(
                             'border-wabi-primary',
                             'bg-wabi-primary/10'
@@ -454,7 +454,7 @@ export class CategoryManager {
         })
 
         // 顏色選擇
-        const colorOptions = document.querySelectorAll('.color-option')
+        const colorOptions = modal.querySelectorAll('.color-option')
         const customColorPickerInput = document.getElementById(
             'custom-color-picker-input'
         )
@@ -825,8 +825,10 @@ export class CategoryManager {
                     ? category.icon.trim()
                     : 'fas fa-eye'
 
+                const safeCatId = escapeHTML(String(category.id))
+
                 return `
-            <div class="sortable-item flex items-center justify-between p-2 bg-wabi-surface rounded-lg border border-wabi-border shadow-sm transition-opacity duration-200 ${isHidden ? 'opacity-40' : ''}" data-id="${category.id}">
+            <div class="sortable-item flex items-center justify-between p-2 bg-wabi-surface rounded-lg border border-wabi-border shadow-sm transition-opacity duration-200 ${isHidden ? 'opacity-40' : ''}" data-id="${safeCatId}">
               <div class="flex items-center space-x-2 flex-1 min-w-0">
                 <div class="drag-handle cursor-grab text-wabi-text-secondary px-1 touch-none shrink-0">
                     <i class="fa-solid fa-grip-vertical text-sm"></i>
@@ -837,16 +839,16 @@ export class CategoryManager {
                 <span class="font-medium text-wabi-text-primary truncate text-sm">${escapeHTML(category.name)}</span>
               </div>
               <div class="flex items-center shrink-0 ml-1">
-                <button class="toggle-hide-btn size-7 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-bg transition-colors" data-category-id="${category.id}" title="${isHidden ? '取消隱藏' : '隱藏'}">
+                <button class="toggle-hide-btn size-7 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-bg transition-colors" data-category-id="${safeCatId}" title="${isHidden ? '取消隱藏' : '隱藏'}">
                   <i class="fa-solid ${isHidden ? 'fa-eye-slash' : 'fa-eye'} text-xs"></i>
                 </button>
                 ${
                     isCustom
                         ? `
-                  <button class="edit-category-btn size-7 flex items-center justify-center rounded-full text-wabi-accent hover:bg-wabi-bg transition-colors" data-category-id="${category.id}">
+                  <button class="edit-category-btn size-7 flex items-center justify-center rounded-full text-wabi-accent hover:bg-wabi-bg transition-colors" data-category-id="${safeCatId}">
                     <i class="fa-solid fa-pen text-xs"></i>
                   </button>
-                  <button class="delete-category-btn size-7 flex items-center justify-center rounded-full text-wabi-expense hover:bg-red-50 transition-colors" data-category-id="${category.id}">
+                  <button class="delete-category-btn size-7 flex items-center justify-center rounded-full text-wabi-expense hover:bg-red-50 transition-colors" data-category-id="${safeCatId}">
                     <i class="fa-solid fa-trash-can text-xs"></i>
                   </button>
                 `
@@ -894,7 +896,7 @@ export class CategoryManager {
         })
 
         // Toggle Hide
-        document.querySelectorAll('.toggle-hide-btn').forEach(btn => {
+        modal.querySelectorAll('.toggle-hide-btn').forEach(btn => {
             btn.addEventListener('click', async e => {
                 e.stopPropagation()
                 const categoryId = btn.dataset.categoryId
@@ -916,7 +918,7 @@ export class CategoryManager {
         })
 
         // 刪除分類
-        document.querySelectorAll('.delete-category-btn').forEach(btn => {
+        modal.querySelectorAll('.delete-category-btn').forEach(btn => {
             btn.addEventListener('click', async e => {
                 e.stopPropagation()
                 const categoryId = btn.dataset.categoryId
@@ -933,7 +935,7 @@ export class CategoryManager {
         })
 
         // 編輯分類
-        document.querySelectorAll('.edit-category-btn').forEach(btn => {
+        modal.querySelectorAll('.edit-category-btn').forEach(btn => {
             btn.addEventListener('click', e => {
                 e.stopPropagation()
                 const categoryId = btn.dataset.categoryId

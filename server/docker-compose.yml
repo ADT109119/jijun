@@ -46,7 +46,7 @@ services:
             - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
             - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
             - DISABLE_GOOGLE_OAUTH=${DISABLE_GOOGLE_OAUTH:-1}
-            # ── CORS ──
+            # ── CORS（生產環境公開網域部署建議改為實際前端 origin，例如 https://sync.yourdomain.com）──
             - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-*}
             # ── 純自架同步（設定 SELF_HOST_ADMIN_TOKEN 即啟用 SQLite 同步）──
             - SELF_HOST_ADMIN_TOKEN=${SELF_HOST_ADMIN_TOKEN:?請於 .env 設定 SELF_HOST_ADMIN_TOKEN}
@@ -60,6 +60,13 @@ services:
         volumes:
             # SQLite DB 持久化
             - sync-data:/app/data
+        # 執行期容器加固（保留 entrypoint.sh 降權所需的 chown/su-exec 能力，僅鎖定唯讀根目錄與無提權）
+        read_only: true
+        tmpfs:
+            - /tmp
+        security_opt:
+            - no-new-privileges:true
+        mem_limit: 1g
         restart: unless-stopped
         healthcheck:
             interval: 30s

@@ -1017,6 +1017,123 @@ console.log('== 共用帳本驗證畸形 change 結構 (P2-01) ==')
     resetLimitersForTests()
 }
 
+// ── 23. Batch C 審查回歸測試（長 PIN、配額交易、retention=1、verifyPin 空雜湊、OAuth Proxy、參數校驗、Token 滑動有效期）──
+console.log('== Batch C 安全與邊界回歸測試 ==')
+{
+    const { verifyPin, hashPin } = await import('../src/auth.js')
+
+    // 23.1 verifyPin 拒絕空金鑰與畸形 scrypt 參數
+    const emptyKeyRes = await verifyPin('anything', 'scrypt$32768$8$1$AAAAAAAAAAAAAAAAAAAAAA==$')
+    check('verifyPin 拒絕空 keyB64（防 scrypt 0-byte 繞過）', emptyKeyRes.ok === false)
+    const badParamRes = await verifyPin('anything', 'scrypt$0$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+    check('verifyPin 拒絕 N=0 非法參數', badParamRes.ok === false)
+
+    // 23.2 長 PIN（96 字元，對齊 openssl rand -hex 48）可正常註冊與登入
+    const longPin = 'a'.repeat(96)
+    ctx.env.SELF_HOST_ALLOW_REGISTER = true
+    const regLong = await req('POST', '/api/selfhost/register', {
+        body: { username: 'longpin_user', pin: longPin, deviceId: 'dev_longpin_01' },
+    })
+    check('96 字元長 PIN 註冊成功 (201)', regLong.status === 201, regLong.status)
+    const loginLong = await req('POST', '/api/selfhost/login', {
+        body: { username: 'longpin_user', pin: longPin },
+    })
+    check('96 字元長 PIN 登入成功 (200)', loginLong.status === 200 && !!loginLong.json?.token, loginLong.status)
+    const longToken = loginLong.json?.token
+
+    // 23.3 BACKUP_RETENTION_COUNT=1 正確淘汰舊備份（只保留最新 1 筆）
+    const origRet = ctx.env.BACKUP_RETENTION_COUNT
+    const origQuota = ctx.env.BACKUP_TOTAL_QUOTA_BYTES
+    ctx.env.BACKUP_RETENTION_COUNT = 1
+    ctx.env.BACKUP_TOTAL_QUOTA_BYTES = 10 * 1024 * 1024
+    await req('POST', '/api/selfhost/backup', {
+        token: longToken,
+        body: { fileName: 'b1.json', content: JSON.stringify({ n: 1 }) },
+    })
+    await req('POST', '/api/selfhost/backup', {
+        token: longToken,
+        body: { fileName: 'b2.json', content: JSON.stringify({ n: 2 }) },
+    })
+    const listRet1 = await req('GET', '/api/selfhost/backups', { token: longToken })
+    check('BACKUP_RETENTION_COUNT=1 僅保留最新 1 筆備份', listRet1.json?.backups?.length === 1 && listRet1.json.backups[0].name === 'b2.json', listRet1.json)
+
+    // 23.4 併發備份寫入受原子交易鎖保護，不會突破總容量配額
+    ctx.env.BACKUP_RETENTION_COUNT = 10
+    const payloadStr = JSON.stringify({ pad: 'x'.repeat(200) })
+    const singleSize = Buffer.byteLength(payloadStr, 'utf8')
+    ctx.env.BACKUP_TOTAL_QUOTA_BYTES = singleSize * 2 + 50 // 扣除已有 b2 約僅夠再放 1-2 筆
+    const quotaUserReg = await req('POST', '/api/selfhost/register', {
+        body: { username: 'quota_race_u', pin: '123456', deviceId: 'dev_quota_race_1' },
+    })
+    const qToken = quotaUserReg.json?.token
+    const concurrentUploads = await Promise.all([
+        req('POST', '/api/selfhost/backup', { token: qToken, body: { fileName: 'q1.json', content: payloadStr } }),
+        req('POST', '/api/selfhost/backup', { token: qToken, body: { fileName: 'q2.json', content: payloadStr } }),
+        req('POST', '/api/selfhost/backup', { token: qToken, body: { fileName: 'q3.json', content: payloadStr } }),
+    ])
+    const okCount = concurrentUploads.filter(r => r.status === 201).length
+    const overCount = concurrentUploads.filter(r => r.status === 413).length
+    check('併發備份受配額原子鎖限制（2 筆成功、1 筆 413）', okCount === 2 && overCount === 1, { okCount, overCount })
+    ctx.env.BACKUP_RETENTION_COUNT = origRet
+    ctx.env.BACKUP_TOTAL_QUOTA_BYTES = origQuota
+
+    // 23.5 pull since / backup fileName / shared uuid 參數驗證
+    const badSince = await req('GET', '/api/selfhost/pull?since=notanumber', { token: longToken })
+    check('pull since=notanumber 回傳 400', badSince.status === 400, badSince.status)
+    const negSince = await req('GET', '/api/selfhost/pull?since=-10', { token: longToken })
+    check('pull since=-10 回傳 400', negSince.status === 400, negSince.status)
+    const blankFile = await req('POST', '/api/selfhost/backup', {
+        token: longToken,
+        body: { fileName: '   ', content: '{}' },
+    })
+    check('backup 空白 fileName 回傳 400', blankFile.status === 400, blankFile.status)
+    const badSharedUuid = await req('GET', '/api/selfhost/shared/invalid!!uuid', { token: longToken })
+    check('shared 非法 uuid 回傳 400', badSharedUuid.status === 400, badSharedUuid.status)
+
+    // 23.6 OAuth Proxy JSON 解析、型別檢查、不外洩 err.message
+    const oauthBadJson = await handleRequest(
+        new Request('http://localhost/api/auth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{broken-json',
+        }),
+        { GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', ALLOWED_ORIGINS: '*' },
+        null
+    )
+    check('OAuth /api/auth/token 畸形 JSON 回傳 400', oauthBadJson.status === 400, oauthBadJson.status)
+
+    const oauthNonString = await handleRequest(
+        new Request('http://localhost/api/auth/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refresh_token: 12345 }),
+        }),
+        { GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', ALLOWED_ORIGINS: '*' },
+        null
+    )
+    check('OAuth /api/auth/refresh 非字串 refresh_token 回傳 400', oauthNonString.status === 400, oauthNonString.status)
+
+    // 23.7 Token 90 天滑動有效期：超過 24 小時刷新、超過 90 天逾期刪除
+    const uRow = await store.getUserByUsername('longpin_user')
+    const slidingToken = 'tok_sliding_test_123456'
+    const tokenHash = (await import('node:crypto')).createHash('sha256').update(slidingToken).digest('hex')
+    const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000
+    store.db.prepare('INSERT INTO user_tokens (user_id, token_hash, created_at) VALUES (?, ?, ?)').run(uRow.id, tokenHash, twoDaysAgo)
+    const verifiedSliding = await store.verifyToken(slidingToken)
+    check('verifyToken 超過 24 小時自動滑動刷新 created_at', verifiedSliding && verifiedSliding.token_created_at > twoDaysAgo, verifiedSliding?.token_created_at)
+
+    const expiredToken = 'tok_expired_test_123456'
+    const expiredHash = (await import('node:crypto')).createHash('sha256').update(expiredToken).digest('hex')
+    const hundredDaysAgo = Date.now() - 100 * 24 * 60 * 60 * 1000
+    store.db.prepare('INSERT INTO user_tokens (user_id, token_hash, created_at) VALUES (?, ?, ?)').run(uRow.id, expiredHash, hundredDaysAgo)
+    const verifiedExpired = await store.verifyToken(expiredToken)
+    check('verifyToken 超過 90 天自動撤銷回傳 null', verifiedExpired === null)
+
+    // 避免未使用 warning
+    void hashPin
+    resetLimitersForTests()
+}
+
 store.close()
 
 console.log(`\n===== ${passed} passed, ${failed} failed =====`)

@@ -981,8 +981,11 @@ export class AddPage {
                 calcPreview()
                 refreshUpfrontState()
             }
-            const amountObserver = new MutationObserver(origUpdateAmount)
-            amountObserver.observe(amountDisplay, {
+            if (this._amountObserver) {
+                this._amountObserver.disconnect()
+            }
+            this._amountObserver = new MutationObserver(origUpdateAmount)
+            this._amountObserver.observe(amountDisplay, {
                 childList: true,
                 characterData: true,
                 subtree: true,
@@ -1646,8 +1649,12 @@ export class AddPage {
 
         keypadContainer.classList.remove('translate-y-full')
 
-        // Initialize virtual keyboard detector
-        const vkDetector = new VirtualKeyboardDetector({
+        // Initialize virtual keyboard detector（先停用舊實例，避免每次進頁永久累積全域監聽器）
+        if (this._vkDetector) {
+            this._vkDetector.stop()
+            this._vkDetector = null
+        }
+        this._vkDetector = new VirtualKeyboardDetector({
             onShow: () => {
                 if (window.innerWidth < 768) {
                     vkForcedHide = true
@@ -1662,7 +1669,7 @@ export class AddPage {
             },
             threshold: 150,
         })
-        vkDetector.start()
+        this._vkDetector.start()
 
         const updateTypeUI = () => {
             if (currentType === 'expense') {
@@ -3353,5 +3360,20 @@ export class AddPage {
             if(recordId) params.append('id', recordId);
             await this.render(params);
         });
+    }
+
+    destroy() {
+        if (this._amountObserver) {
+            this._amountObserver.disconnect()
+            this._amountObserver = null
+        }
+        if (this._vkDetector) {
+            this._vkDetector.stop()
+            this._vkDetector = null
+        }
+        if (this._keypadListener) {
+            document.removeEventListener('keydown', this._keypadListener)
+            this._keypadListener = null
+        }
     }
 }
