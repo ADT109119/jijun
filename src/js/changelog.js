@@ -1,5 +1,12 @@
 // 版本更新日誌模組
 export const CHANGELOG = {
+    '2.1.9.6': {
+        date: '2026-12-04',
+        title: '明細編輯頁重複開啟修復',
+        bugfixes: [
+            '修復: 重複編輯明細項目錯誤 — 修正從明細頁點開紀錄、返回後再次點開項目時發生頁面載入失敗的問題。',
+        ],
+    },
     '2.1.9.5': {
         date: '2026-12-04',
         title: '明細頁欠款方向改版與通知提示修復',
@@ -1218,7 +1225,7 @@ export class ChangelogManager {
     constructor() {
         // 從瀏覽器存儲中讀取當前版本，如果沒有則使用預設值
         this.currentVersion =
-            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.5')
+            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.6')
     }
 
     // 獲取當前版本資訊

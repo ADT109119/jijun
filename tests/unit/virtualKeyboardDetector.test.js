@@ -422,6 +422,39 @@ describe('VirtualKeyboardDetector — Event Attachment & Cleanup', () => {
         removeSpy.mockRestore()
     })
 
+    it('stop should alias destroy and repeated stop/destroy calls should be safe', () => {
+        const detector = new VirtualKeyboardDetector({ ...spies })
+        detector.start()
+        const removeSpy = vi.spyOn(document, 'removeEventListener')
+
+        detector.stop()
+        expect(removeSpy).toHaveBeenCalledWith(
+            'focusin',
+            expect.any(Function),
+            true
+        )
+        expect(() => detector.stop()).not.toThrow()
+        expect(() => detector.destroy()).not.toThrow()
+
+        removeSpy.mockRestore()
+    })
+
+    it('destroy should cancel pending blur timeout', () => {
+        const detector = new VirtualKeyboardDetector({ ...spies })
+        detector.start()
+        const input = document.createElement('input')
+        input.type = 'text'
+        document.body.appendChild(input)
+
+        detector._onDocFocus({ target: input })
+        detector._onDocBlur({ target: input })
+        detector.destroy()
+        vi.advanceTimersByTime(350)
+
+        expect(spies.onHide).not.toHaveBeenCalled()
+        input.remove()
+    })
+
     it('destroy should handle null cleanup gracefully', () => {
         const detector = new VirtualKeyboardDetector({ ...spies })
         // Don't call _attachFocusBlur, so _cleanup is null

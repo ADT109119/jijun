@@ -240,6 +240,45 @@ check(
     badges.some(b => b.text === '已收-小美' && b.cls.includes('wabi-income')),
     JSON.stringify(badges)
 )
+
+// 3. 驗證明細點擊項目 -> 返回 -> 再點擊項目（二次進入 AddPage 編輯模式）不發生載入錯誤
+// 點擊金額區（避開列內的 .debt-link-btn）以進入編輯模式 #add?id=...
+await page.locator('.record-item .shrink-0.text-right').first().click()
+await page.waitForFunction(() => window.location.hash.startsWith('#add?id='))
+await page.waitForSelector('#add-page-close-btn', { timeout: 10000 })
+await page.waitForSelector('#add-category-grid .category-button', {
+    timeout: 10000,
+})
+await page.click('#add-page-close-btn')
+await page.waitForFunction(() => window.location.hash === '#records')
+await page.waitForSelector('.record-item', { timeout: 10000 })
+
+await page.locator('.record-item .shrink-0.text-right').first().click()
+await page.waitForFunction(() => window.location.hash.startsWith('#add?id='))
+await page.waitForSelector('#add-page-close-btn', { timeout: 10000 })
+await page.waitForSelector('#add-category-grid .category-button', {
+    timeout: 10000,
+})
+const secondVisitState = await page.evaluate(() => ({
+    toastText: document.getElementById('toast-message')?.textContent || '',
+    keypadDisplay: getComputedStyle(
+        document.getElementById('keypad-grid')
+    ).display,
+    categoryCount: document.querySelectorAll(
+        '#add-category-grid .category-button'
+    ).length,
+    amountText:
+        document.getElementById('add-amount-display')?.textContent || '',
+}))
+check(
+    '二次進入編輯頁正常渲染且無錯誤 Toast',
+    secondVisitState.toastText !== '頁面載入發生錯誤' &&
+        secondVisitState.keypadDisplay === 'grid' &&
+        secondVisitState.categoryCount > 0 &&
+        secondVisitState.amountText !== '$0',
+    JSON.stringify(secondVisitState)
+)
+
 check('全程無 pageerror', pageErrors.length === 0, pageErrors.join('; '))
 
 await browser.close()

@@ -15,6 +15,7 @@ export class VirtualKeyboardDetector {
         this.initialHeight = null
         this.isVirtualKeyboardVisible = false
         this._cleanup = null
+        this._blurTimeout = null
         this._bindedResize = this._onVisualViewportResize.bind(this)
         this._bindedOrientationChange = this._onOrientationChange.bind(this)
         this._docFocusHandler = this._onDocFocus.bind(this)
@@ -126,7 +127,11 @@ export class VirtualKeyboardDetector {
                 'input[type="text"], input[type="number"], input[type="tel"], textarea, input[type="search"], input[type="email"]'
             )
         ) {
-            setTimeout(() => {
+            if (this._blurTimeout) {
+                clearTimeout(this._blurTimeout)
+            }
+            this._blurTimeout = setTimeout(() => {
+                this._blurTimeout = null
                 if (
                     document.activeElement === document.body ||
                     document.activeElement === document.documentElement
@@ -154,7 +159,19 @@ export class VirtualKeyboardDetector {
         else this.onHide()
     }
 
+    stop() {
+        this.destroy()
+    }
+
     destroy() {
-        if (this._cleanup) this._cleanup()
+        if (this._blurTimeout) {
+            clearTimeout(this._blurTimeout)
+            this._blurTimeout = null
+        }
+        if (this._cleanup) {
+            this._cleanup()
+            this._cleanup = null
+        }
+        this.isVirtualKeyboardVisible = false
     }
 }

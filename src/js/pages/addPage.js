@@ -1651,7 +1651,7 @@ export class AddPage {
 
         // Initialize virtual keyboard detector（先停用舊實例，避免每次進頁永久累積全域監聽器）
         if (this._vkDetector) {
-            this._vkDetector.stop()
+            this._vkDetector.destroy()
             this._vkDetector = null
         }
         this._vkDetector = new VirtualKeyboardDetector({
@@ -2375,7 +2375,7 @@ export class AddPage {
             }
 
             // Load associated amortization if exists
-            if (recordToEdit.amortizationId) {
+            if (recordToEdit?.amortizationId) {
                 const amort = await this.app.dataService.getAmortization(
                     recordToEdit.amortizationId
                 )
@@ -3368,7 +3368,7 @@ export class AddPage {
             this._amountObserver = null
         }
         if (this._vkDetector) {
-            this._vkDetector.stop()
+            this._vkDetector.destroy()
             this._vkDetector = null
         }
         if (this._keypadListener) {

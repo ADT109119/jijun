@@ -180,4 +180,51 @@ describe('AddPage - 面板獨立開啟與互斥空值安全防護', () => {
         expect(debtPanel.classList.contains('hidden')).toBe(true)
         expect(installmentPanel.classList.contains('hidden')).toBe(false)
     })
+
+    it('進入編輯模式後離開再二次進入（及未呼叫 destroy 直接重渲染）皆不應拋錯', async () => {
+        app.dataService.getRecords.mockResolvedValue([
+            {
+                id: 101,
+                type: 'expense',
+                category: 'food',
+                amount: 250,
+                date: '2026-12-04',
+                description: '測試午餐',
+            },
+        ])
+        app.dataService.getSetting.mockImplementation(async key => {
+            if (key === 'calculatorModeEnabled') return { value: true }
+            return null
+        })
+
+        // 第一次進入明細編輯頁
+        await addPage.render(new URLSearchParams('id=101'))
+        expect(container.querySelector('#add-amount-display').textContent).toBe(
+            '$250'
+        )
+        expect(container.querySelector('#keypad-grid').style.display).toBe(
+            'grid'
+        )
+
+        // 模擬返回明細頁時 Router 呼叫 destroy()
+        expect(() => addPage.destroy()).not.toThrow()
+
+        // 第二次點擊明細項目進入編輯頁
+        await addPage.render(new URLSearchParams('id=101'))
+        expect(container.querySelector('#add-amount-display').textContent).toBe(
+            '$250'
+        )
+        expect(container.querySelector('#keypad-grid').style.display).toBe(
+            'grid'
+        )
+        expect(
+            container.querySelectorAll('#add-category-grid .category-button')
+                .length
+        ).toBeGreaterThan(0)
+
+        // 不經 destroy 直接再次 render（例如部分還款後重整頁面）也不應拋錯
+        await expect(
+            addPage.render(new URLSearchParams('id=101'))
+        ).resolves.toBeUndefined()
+    })
 })
