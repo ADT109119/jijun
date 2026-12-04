@@ -1099,12 +1099,20 @@ export class SettingsPage {
     showUpdateAvailable(registration) {
         const toast = document.getElementById('toast')
         if (!toast) return
+        if (toast._hideTimeout) {
+            clearTimeout(toast._hideTimeout)
+            toast._hideTimeout = null
+        }
+        if (toast._resetTimeout) {
+            clearTimeout(toast._resetTimeout)
+            toast._resetTimeout = null
+        }
         toast.innerHTML = `
             <span>發現新版本！</span>
             <button id="update-now-btn" class="ml-4 font-bold underline">立即更新</button>
         `
         toast.className =
-            'fixed top-4 left-1/2 transform -translate-x-1/2 px-6 py-3 rounded-lg shadow-lg opacity-0 transition-opacity duration-300 z-[100] text-wabi-surface bg-wabi-primary toast-show'
+            'fixed top-5 left-1/2 -translate-x-1/2 px-6 py-3 rounded-lg shadow-lg opacity-0 pointer-events-none z-[100] text-sm font-medium toast-info toast-show'
 
         document
             .getElementById('update-now-btn')
@@ -1113,9 +1121,12 @@ export class SettingsPage {
                     registration.waiting.postMessage({ type: 'SKIP_WAITING' })
                 }
                 toast.classList.replace('toast-show', 'toast-hide')
-                // reset toast inner HTML for subsequent uses
-                setTimeout(() => {
+                // reset toast inner HTML and classes for subsequent uses
+                toast._resetTimeout = setTimeout(() => {
+                    toast._resetTimeout = null
                     toast.innerHTML = '<span id="toast-message"></span>'
+                    toast.className =
+                        'fixed top-5 left-1/2 -translate-x-1/2 px-6 py-3 rounded-lg shadow-lg opacity-0 pointer-events-none z-50 text-sm font-medium'
                 }, 300)
             })
     }

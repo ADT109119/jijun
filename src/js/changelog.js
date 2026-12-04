@@ -1,5 +1,15 @@
 // 版本更新日誌模組
 export const CHANGELOG = {
+    '2.1.9.5': {
+        date: '2026-12-04',
+        title: '明細頁欠款方向改版與通知提示修復',
+        improvements: [
+            '優化: 明細頁欠款方向一眼看懂 — 區分為「待收／已收」與「待還／已還」並搭配不同顏色與箭頭，不用點開就能分辨是別人欠我還是我欠別人。',
+        ],
+        bugfixes: [
+            '修復: 提示訊息白框與底色不一致問題 — 修正畫面上方通知剛跳出時的白框與底色落差，顯示更乾淨穩定。',
+        ],
+    },
     '2.1.9.4': {
         date: '2026-11-30',
         title: '全站安全加固、匯入備份還原與財務精度修復、PWA／原生相容性與自架後端穩定性提升',
@@ -1208,7 +1218,7 @@ export class ChangelogManager {
     constructor() {
         // 從瀏覽器存儲中讀取當前版本，如果沒有則使用預設值
         this.currentVersion =
-            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.4')
+            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.5')
     }
 
     // 獲取當前版本資訊

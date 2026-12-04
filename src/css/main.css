@@ -86,6 +86,7 @@ select option {
 
 .toast-show {
     animation: slideInDown 0.3s ease-out forwards;
+    pointer-events: auto;
 }
 
 @keyframes slideOutUp {
@@ -101,27 +102,36 @@ select option {
 
 .toast-hide {
     animation: slideOutUp 0.3s ease-in forwards;
+    pointer-events: none;
 }
 
-#toast.toast-info, #toast.toast-info #toast-message {
+#toast.toast-info {
     background-color: #1e293b !important;
     color: #ffffff !important;
+    border: none !important;
+}
+.dark #toast.toast-info {
     border: 1px solid rgba(255, 255, 255, 0.15) !important;
 }
-#toast.toast-success, #toast.toast-success #toast-message {
+#toast.toast-success {
     background-color: #059669 !important;
     color: #ffffff !important;
-    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    border: none !important;
 }
-#toast.toast-error, #toast.toast-error #toast-message {
+#toast.toast-error {
     background-color: #dc2626 !important;
     color: #ffffff !important;
-    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    border: none !important;
 }
-#toast.toast-warning, #toast.toast-warning #toast-message {
+#toast.toast-warning {
     background-color: #d97706 !important;
     color: #ffffff !important;
-    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    border: none !important;
+}
+#toast #toast-message {
+    background-color: transparent !important;
+    border: none !important;
+    color: inherit !important;
 }
 
 /* Budget Wave Widget */

@@ -486,17 +486,25 @@ export function formatDate(date, format = 'short') {
  */
 export function showToast(message, type = 'info', duration = 3000) {
     const toast = document.getElementById('toast')
-    const toastMessage = document.getElementById('toast-message')
-
-    if (!toast || !toastMessage) {
+    if (!toast) {
         console.error('Toast elements not found in the DOM.')
         return
+    }
+    if (toast._resetTimeout) {
+        clearTimeout(toast._resetTimeout)
+        toast._resetTimeout = null
+    }
+    let toastMessage = document.getElementById('toast-message')
+    if (!toastMessage) {
+        // 若先前的互動式更新提示替換過 innerHTML，自動復原標準訊息容器
+        toast.innerHTML = '<span id="toast-message"></span>'
+        toastMessage = document.getElementById('toast-message')
     }
 
     // Set message
     toastMessage.textContent = message
 
-    // Reset classes
+    // Reset classes (包含移除殘留的 transition class 以免切換類型時底色延遲漸變)
     toast.classList.remove(
         'toast-info',
         'toast-success',
@@ -508,7 +516,10 @@ export function showToast(message, type = 'info', duration = 3000) {
         'bg-yellow-500',
         'toast-hide',
         'text-wabi-surface',
-        'text-white'
+        'text-white',
+        'transition-all',
+        'transition-opacity',
+        'duration-300'
     )
 
     // Apply new classes based on type

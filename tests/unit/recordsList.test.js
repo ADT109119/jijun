@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { RecordsListManager, resetAppFirstLoaded } from '../../src/js/recordsList.js'
+import {
+    RecordsListManager,
+    resetAppFirstLoaded,
+    buildDebtBadgeInfo,
+} from '../../src/js/recordsList.js'
 
 // Mock utils.js for predictable dates
 vi.mock('../../src/js/utils.js', async importOriginal => {
@@ -77,6 +81,7 @@ function createMockDataService() {
         getRecords: vi.fn().mockResolvedValue([]),
         getDebt: vi.fn().mockResolvedValue(null),
         getDebts: vi.fn().mockResolvedValue([]),
+        getContacts: vi.fn().mockResolvedValue([]),
     }
 }
 
@@ -654,7 +659,7 @@ describe('RecordsListManager - 欠款顯示邏輯', () => {
         manager.destroy()
     })
 
-    it('未結清欠款顯示待還款狀態', async () => {
+    it('未結清應收欠款（別人欠我）顯示待收款狀態並使用天藍色箭頭', async () => {
         const records = [
             {
                 id: 1,
@@ -674,15 +679,104 @@ describe('RecordsListManager - 欠款顯示邏輯', () => {
                 type: 'receivable',
                 settled: false,
                 originalAmount: 200,
-            }
+            },
         ])
         await manager.init()
-        expect(
-            container.querySelector('#records-list-container').textContent
-        ).toContain('待還款')
+        const badge = container.querySelector('.debt-link-btn')
+        expect(badge).not.toBeNull()
+        expect(badge.textContent).toContain('待收款')
+        expect(badge.className).toContain('sky')
+        expect(badge.querySelector('i')?.className).toContain('fa-arrow-down')
     })
 
-    it('已結清欠款顯示已還清狀態', async () => {
+    it('未結清應付欠款（我欠別人）顯示待還款狀態並使用玫瑰紅向上還箭頭', async () => {
+        const records = [
+            {
+                id: 1,
+                type: 'expense',
+                category: 'food',
+                amount: 500,
+                date: '2026-06-15',
+                description: '',
+                debtId: 2,
+                amortizationId: null,
+            },
+        ]
+        dataService.getRecords.mockResolvedValueOnce(records)
+        dataService.getDebts.mockResolvedValueOnce([
+            {
+                id: 2,
+                type: 'payable',
+                settled: false,
+                contactId: 9,
+                originalAmount: 200,
+            },
+        ])
+        dataService.getContacts.mockResolvedValueOnce([
+            { id: 9, name: '小明' },
+        ])
+        await manager.init()
+        const badge = container.querySelector('.debt-link-btn')
+        expect(badge).not.toBeNull()
+        expect(badge.textContent).toContain('待還-小明')
+        expect(badge.className).toContain('rose')
+        expect(badge.querySelector('i')?.className).toContain('fa-arrow-up')
+    })
+
+    it('未結清與部分還款依方向顯示聯絡人對象（待收-小明 / 待收-小明·部分 / 待還-小華·部分）', async () => {
+        const records = [
+            {
+                id: 1,
+                type: 'expense',
+                category: 'food',
+                amount: 500,
+                date: '2026-06-15',
+                description: '代墊聚餐',
+                debtId: 1,
+            },
+            {
+                id: 2,
+                type: 'expense',
+                category: 'food',
+                amount: 400,
+                date: '2026-06-15',
+                description: '對方代墊',
+                debtId: 2,
+            },
+            {
+                id: 3,
+                type: 'expense',
+                category: 'food',
+                amount: 300,
+                date: '2026-06-15',
+                description: '借款部分還',
+                debtId: 3,
+            },
+        ]
+        dataService.getRecords.mockResolvedValueOnce(records)
+        dataService.getDebts.mockResolvedValueOnce([
+            { id: 1, type: 'receivable', contactId: 10, settled: false, originalAmount: 500, remainingAmount: 500 },
+            { id: 2, type: 'receivable', contactId: 10, settled: false, originalAmount: 400, remainingAmount: 150 },
+            { id: 3, type: 'payable', contactId: 11, settled: false, originalAmount: 300, remainingAmount: 100 },
+        ])
+        dataService.getContacts.mockResolvedValueOnce([
+            { id: 10, name: '小明' },
+            { id: 11, name: '小華' },
+        ])
+        await manager.init()
+        const badges = Array.from(container.querySelectorAll('.debt-link-btn'))
+        expect(badges.map(b => b.textContent.trim())).toEqual([
+            '待收-小明',
+            '待收-小明·部分',
+            '待還-小華·部分',
+        ])
+        expect(badges[1].className).toContain('border-dashed')
+        expect(badges[1].className).toContain('sky')
+        expect(badges[2].className).toContain('border-dashed')
+        expect(badges[2].className).toContain('rose')
+    })
+
+    it('已結清欠款依方向顯示已收回／已還清狀態', async () => {
         const records = [
             {
                 id: 1,
@@ -694,6 +788,16 @@ describe('RecordsListManager - 欠款顯示邏輯', () => {
                 debtId: 1,
                 amortizationId: null,
             },
+            {
+                id: 2,
+                type: 'income',
+                category: 'bonus',
+                amount: 300,
+                date: '2026-06-15',
+                description: '',
+                debtId: 2,
+                amortizationId: null,
+            },
         ]
         dataService.getRecords.mockResolvedValueOnce(records)
         dataService.getDebts.mockResolvedValueOnce([
@@ -701,13 +805,138 @@ describe('RecordsListManager - 欠款顯示邏輯', () => {
                 id: 1,
                 type: 'receivable',
                 settled: true,
+                contactId: 10,
                 originalAmount: 200,
-            }
+            },
+            {
+                id: 2,
+                type: 'payable',
+                settled: true,
+                originalAmount: 300,
+            },
+        ])
+        dataService.getContacts.mockResolvedValueOnce([
+            { id: 10, name: '小明' },
         ])
         await manager.init()
+        const badges = Array.from(container.querySelectorAll('.debt-link-btn'))
+        expect(badges[0].textContent).toContain('已收-小明')
+        expect(badges[0].querySelector('i')?.className).toContain('fa-circle-check')
+        expect(badges[1].textContent).toContain('已還清')
+    })
+
+    it('反向以 debt.recordId 匹配的紀錄帶入正確 data-debt-id，無 debt 的已結清群組紀錄顯示已結清與 data-group-id', async () => {
+        const records = [
+            {
+                id: 88,
+                type: 'expense',
+                category: 'food',
+                amount: 200,
+                date: '2026-06-15',
+                description: '反向匹配',
+                debtId: null,
+            },
+            {
+                id: 89,
+                type: 'expense',
+                category: 'food',
+                amount: 300,
+                date: '2026-06-15',
+                description: '群組已結清',
+                groupId: 'g-1',
+                groupStatus: 'settled',
+            },
+        ]
+        dataService.getRecords.mockResolvedValueOnce(records)
+        dataService.getDebts.mockResolvedValueOnce([
+            { id: 501, recordId: 88, type: 'receivable', contactId: 10, settled: false, originalAmount: 200 },
+        ])
+        dataService.getContacts.mockResolvedValueOnce([
+            { id: 10, name: '王大明同學測試超長名字' },
+        ])
+        await manager.init()
+        const reverseBadge = container.querySelector(
+            'a[href="#add?id=88"] .debt-link-btn'
+        )
+        const groupBadge = container.querySelector(
+            'a[href="#add?id=89"] .debt-link-btn'
+        )
+        expect(reverseBadge).not.toBeNull()
+        expect(reverseBadge.dataset.debtId).toBe('501')
+        expect(reverseBadge.className).toContain('max-w-[10.5rem]')
+        expect(reverseBadge.querySelector('span')?.className).toContain(
+            'truncate'
+        )
+        reverseBadge.click()
+        expect(window.location.hash).toBe('#debts?debtId=501')
+
+        expect(groupBadge).not.toBeNull()
+        expect(groupBadge.dataset.debtId).toBeUndefined()
+        expect(groupBadge.dataset.groupId).toBe('g-1')
+        expect(groupBadge.textContent).toContain('已結清')
+        groupBadge.click()
+        expect(window.location.hash).toBe('#groups')
+    })
+
+    it('buildDebtBadgeInfo 覆蓋所有方向與有無聯絡人分支', () => {
+        const contactsMap = { 1: { name: 'Alice' } }
         expect(
-            container.querySelector('#records-list-container').textContent
-        ).toContain('已還清')
+            buildDebtBadgeInfo({
+                debt: { id: 1, type: 'receivable', contactId: 1 },
+                record: { id: 10 },
+                contactsMap,
+            }).label
+        ).toBe('待收-Alice')
+        expect(
+            buildDebtBadgeInfo({
+                debt: { id: 1, type: 'receivable' },
+                record: { id: 10 },
+            }).label
+        ).toBe('待收款')
+        expect(
+            buildDebtBadgeInfo({
+                debt: { id: 1, type: 'receivable', contactId: 1 },
+                record: { id: 10 },
+                contactsMap,
+                isDebtSettled: true,
+            }).label
+        ).toBe('已收-Alice')
+        expect(
+            buildDebtBadgeInfo({
+                debt: { id: 1, type: 'receivable' },
+                record: { id: 10 },
+                isDebtSettled: true,
+            }).label
+        ).toBe('已收回')
+        expect(
+            buildDebtBadgeInfo({
+                debt: { id: 2, type: 'payable', contactId: 1 },
+                record: { id: 11 },
+                contactsMap,
+                isDebtSettled: true,
+            }).label
+        ).toBe('已還-Alice')
+        expect(
+            buildDebtBadgeInfo({
+                debt: { id: 2, type: 'payable' },
+                record: { id: 11 },
+                isPartialRepaid: true,
+            }).label
+        ).toBe('待還·部分')
+        expect(
+            buildDebtBadgeInfo({
+                debt: null,
+                record: { id: 12, category: 'debt_collection' },
+                isDebtSettled: true,
+            }).label
+        ).toBe('已收回')
+        expect(
+            buildDebtBadgeInfo({
+                debt: null,
+                record: { id: 13, category: 'debt_repayment' },
+                isDebtSettled: true,
+            }).label
+        ).toBe('已還清')
     })
 
     it('欠款回收和償還類別不計入摘要', async () => {
