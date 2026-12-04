@@ -1,12 +1,12 @@
 {
-  "version": "2.1.9.5",
-  "buildHash": "68155da1",
+  "version": "2.1.9.6",
+  "buildHash": "b716b704",
   "assets": [
-    "/assets/main-LGI7NTdl.js",
+    "/assets/main-BxfuLXc0.js",
     "/assets/rolldown-runtime-XKyaHtl9.js",
     "/assets/main-BFjA3Sdg.css",
     "/assets/polyfills-legacy-DknM1blB.js",
-    "/assets/main-legacy-UlIm60Yl.js",
+    "/assets/main-legacy-VzMDDDg4.js",
     "/assets/fa-brands-400-C99Yv4gD.woff2",
     "/assets/fa-regular-400-OOsPf1xj.woff2",
     "/assets/fa-solid-900-DAI24fNt.woff2",
