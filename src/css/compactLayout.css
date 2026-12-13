@@ -1,0 +1,90 @@
+/* Scoped desktop layout, original layout is unaffected. */
+#compact-nav[hidden] { display: none !important; }
+body.compact-layout { padding-bottom: 0; }
+body.compact-layout #bottom-nav { display: none !important; }
+body.compact-layout #compact-nav {
+    position: fixed; inset: var(--offline-banner-height, 0px) 0 auto; z-index: 40;
+    background: rgb(var(--theme-surface, 255 255 255)); color: rgb(var(--theme-text-primary, 45 55 72));
+    border-bottom: 1px solid rgb(var(--theme-border, 226 232 240));
+    font-size: .875rem;
+}
+.compact-brand { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .25rem .75rem; }
+#compact-nav #sidebar-ledger-switcher { width: auto; max-width: 50%; padding: .125rem .5rem; border-radius: .25rem; }
+#compact-nav #sidebar-ledger-icon { width: 1.375rem; height: 1.375rem; }
+.compact-menu-bar { display: flex; flex-wrap: wrap; align-items: center; padding: 0 .5rem; gap: .125rem; }
+.compact-menu-bar details { position: relative; }
+.compact-menu-bar > a, .compact-menu-bar summary { display: block; padding: .375rem .625rem; cursor: pointer; border-radius: .25rem; }
+.compact-menu-bar summary { display: list-item; list-style-position: inside; }
+.compact-menu-bar a:hover, .compact-menu-bar summary:hover, .compact-menu-bar [aria-current], .compact-menu-bar details.active > summary { background: rgb(var(--theme-primary, 51 74 82) / .12); color: rgb(var(--theme-primary, 51 74 82)); }
+.compact-menu-bar a:focus-visible, .compact-menu-bar summary:focus-visible { outline: 2px solid rgb(var(--theme-primary, 51 74 82)); outline-offset: -2px; }
+.compact-drop { position: absolute; z-index: 1; min-width: max-content; max-width: 85vw; padding: .25rem; border: 1px solid rgb(var(--theme-border, 226 232 240)); border-radius: .25rem; background: rgb(var(--theme-surface, 255 255 255)); box-shadow: 0 .25rem .75rem #0003; }
+.compact-drop a { display: block; padding: .375rem .625rem; border-radius: .2rem; }
+.compact-menu-bar details:last-child .compact-drop { right: 0; }
+body.compact-layout #app-container { padding-left: 0 !important; padding-top: calc(var(--compact-nav-height, 76px) + var(--offline-banner-height, 0px)) !important; }
+body.compact-layout #app-container > .page { max-width: none; padding: .625rem .75rem; }
+body.compact-layout #app-container .sticky.top-0,
+body.compact-layout.has-offline-banner #app-container .sticky.top-0,
+body.compact-layout.has-offline-banner #app-container [class*="sticky"][class*="top-0"] { top: calc(var(--compact-nav-height, 76px) + var(--offline-banner-height, 0px)) !important; }
+body.compact-layout #add-page-wrapper { top: calc(var(--compact-nav-height, 76px) + var(--offline-banner-height, 0px)) !important; left: 0 !important; bottom: 0 !important; }
+body.compact-layout #add-page-wrapper .page { max-width: none; }
+body.compact-layout [data-compact-section] { scroll-margin-top: calc(var(--compact-nav-height, 76px) + var(--offline-banner-height, 0px) + .5rem); }
+
+/* Reuse the upstream DOM and handlers. No changes to record/summary calculations. */
+.compact-records-toolbar,.compact-home-widgets {display:contents}
+.compact-records-full-add,.compact-record-edit {display:none}
+body.compact-layout .compact-records-page {display:flex;flex-direction:column;gap:6px}
+body.compact-layout .compact-records-toolbar {display:flex;flex-wrap:wrap;align-items:center;gap:6px;order:0}
+body.compact-layout .compact-records-date {padding:0;gap:2px;flex:0 0 auto}
+body.compact-layout .compact-records-date button {width:28px;height:30px;border-radius:4px}
+body.compact-layout #records-header-title {font-size:14px;white-space:nowrap;min-width:92px;margin:0}
+body.compact-layout #records-period-filter {width:auto;height:30px;margin:0;padding:2px;order:1}
+body.compact-layout #records-period-filter button,body.compact-layout #records-type-filter button {padding:2px 8px;white-space:nowrap}
+body.compact-layout .compact-records-filters {order:2;padding:0;gap:5px;overflow:visible;flex-wrap:wrap;align-items:center}
+body.compact-layout .compact-records-filters > button {height:30px;border-radius:4px;padding:0 8px}
+body.compact-layout #records-type-filter {height:30px;padding:2px}
+body.compact-layout .compact-records-search {order:3;margin:0;flex:1 1 160px;min-width:130px}
+body.compact-layout #records-search-input {height:30px;padding-top:0;padding-bottom:0;border-radius:4px}
+body.compact-layout .compact-records-full-add {display:inline-flex;align-items:center;gap:5px;order:4;height:30px;white-space:nowrap;padding:0 8px;border:1px solid rgb(var(--theme-border,226 232 240));border-radius:4px;color:rgb(var(--theme-primary,51 74 82));font-size:13px}
+body.compact-layout #records-list-container {order:1;gap:0}
+body.compact-layout #records-list-container > * {margin-top:0;margin-bottom:0}
+body.compact-layout #records-list-container > h3 {font-size:13px;padding:4px 6px;background:rgb(var(--theme-primary,51 74 82)/.06)}
+body.compact-layout .compact-records-summary {order:2;display:flex;flex-wrap:wrap;gap:16px;margin:0;padding:6px 8px;align-items:center;background:rgb(var(--theme-surface,255 255 255));border:1px solid rgb(var(--theme-border,226 232 240));border-radius:4px;position:sticky;bottom:0;z-index:2}
+body.compact-layout .compact-records-summary > div {display:flex;gap:5px;align-items:baseline;padding:0;background:none;border:none;box-shadow:none}
+body.compact-layout .compact-records-summary > div > div {font-size:14px;line-height:20px}
+body.compact-layout #records-modals-container {order:3}
+body.compact-layout .compact-records-page .record-item {display:grid;grid-template-columns:26px 22px minmax(120px,1fr) minmax(100px,.65fr) minmax(120px,1.5fr);align-items:center;gap:6px;padding:3px 7px;min-height:32px;border-radius:0;border-top:0;box-shadow:none}
+body.compact-layout .compact-record-edit {display:inline-flex;align-items:center;justify-content:center;grid-column:1;grid-row:1;font-size:12px;color:rgb(var(--theme-primary,51 74 82))}
+body.compact-layout .compact-record-main,body.compact-layout .compact-record-text {display:contents}
+body.compact-layout .compact-record-main > div:first-child {grid-column:2;grid-row:1;width:20px;height:20px;border-radius:3px}
+body.compact-layout .compact-record-category {grid-column:3;grid-row:1;min-width:0}
+body.compact-layout .compact-record-amount {grid-column:4;grid-row:1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;align-items:baseline;white-space:normal}
+body.compact-layout .compact-record-amount > p {margin:0}
+body.compact-layout .compact-record-note {grid-column:5;grid-row:1;margin:0;white-space:normal;overflow-wrap:anywhere}
+body.compact-layout .compact-records-page .group-header {padding:4px 6px;min-height:30px;border-radius:4px}
+body.compact-layout .compact-records-page .group-body {margin-top:0}
+body.compact-layout .compact-records-page .group-body > * {margin-top:0;margin-bottom:0}
+body.compact-layout .compact-home-header {margin-bottom:8px}
+body.compact-layout .compact-home-header #home-month-selector-btn {font-size:16px}
+body.compact-layout .compact-home-balance {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;padding:10px;margin-bottom:8px;border-radius:5px}
+body.compact-layout .compact-home-balance #home-balance {font-size:24px;line-height:30px;margin:0}
+body.compact-layout .compact-home-metrics {flex:1;gap:12px;padding:0;margin:0;border:0;justify-content:space-around;min-width:200px}
+body.compact-layout .compact-home-metrics > div {display:flex;align-items:baseline;gap:6px}
+body.compact-layout .compact-home-widgets {display:flex;gap:8px;flex-wrap:wrap}
+body.compact-layout .compact-home-widgets > div {flex:1 1 260px;min-width:0}
+body.compact-layout .compact-home-widgets > div:empty {display:none}
+body.compact-layout .compact-home-widgets > div > * {margin-bottom:8px;padding:10px;border-radius:5px}
+body.compact-layout .compact-home-page #plugin-home-widgets {margin-bottom:8px}
+body.compact-layout .compact-home-page #recent-records-container > * {padding:4px 8px;margin-top:2px;border-radius:4px}
+@media(max-width:600px){body.compact-layout .compact-records-page .record-item {grid-template-columns:20px 20px minmax(70px,1fr) minmax(70px,1fr)}body.compact-layout .compact-record-note {grid-column:2/5;grid-row:2}body.compact-layout .compact-home-metrics{flex-basis:100%}}
+
+body.compact-layout .compact-record-main > div:first-child i {font-size:12px}
+.compact-quick-entry {display:none}
+body.compact-layout .compact-quick-entry:not([hidden]) {display:grid;grid-template-columns: minmax(115px,1fr) minmax(65px,.55fr) minmax(90px,.9fr) minmax(90px,.9fr) minmax(130px,1.6fr) minmax(80px,.8fr) auto;gap:5px;align-items:center;order:0;margin:4px 0}
+body.compact-layout .compact-quick-entry input,body.compact-layout .compact-quick-entry select,body.compact-layout .compact-quick-entry button {min-width:0;height:32px;border:1px solid rgb(var(--theme-border));border-radius:4px;padding:3px 6px;background:rgb(var(--theme-surface));color:rgb(var(--theme-text-primary));font-size:13px}
+body.compact-layout .compact-quick-entry button {background:rgb(var(--theme-primary));color:rgb(var(--theme-surface));font-weight:600}
+body.compact-layout .compact-quick-entry [role=status] {grid-column:1/-1;font-size:12px;color:rgb(var(--theme-text-secondary))}
+body.compact-layout .compact-quick-entry [role=status]:empty {display:none}
+@media(max-width:800px){body.compact-layout .compact-quick-entry:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Explicit menu-section routes never expose sibling panels through scrolling. */
+[data-settings-section] [data-compact-section][hidden] { display: none !important; }

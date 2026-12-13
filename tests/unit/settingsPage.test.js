@@ -925,3 +925,39 @@ describe('SettingsPage - 帳務功能 toggles 與偏好入口', () => {
         expect(window.location.hash).toBe('#preferences')
     })
 })
+
+// Explicit menu routes must remain isolated even when the page is scrolled
+// or internally re-rendered. Unsectioned settings keeps the original UI.
+describe('SettingsPage - isolated menu sections', () => {
+    afterEach(() => { window.location.hash = ''; document.body.classList.remove('compact-layout') })
+    const panels = app => [...app.appContainer.querySelectorAll('[data-compact-section]')]
+    const visible = app => panels(app).filter(e => !e.hidden).map(e => e.dataset.compactSection)
+    it.each(['accounts','personal','backup','lab','sponsor','about'])('isolates %s including after scroll', async section => {
+        const { app } = makeApp()
+        const page = new SettingsPage(app)
+        document.body.classList.add('compact-layout')
+        window.location.hash = '#settings?section=' + section
+        await page.render(new URLSearchParams({section}))
+        expect(visible(app)).toEqual(section === 'personal' ? ['personal','personal'] : [section])
+        for (const panel of panels(app).filter(e => e.dataset.compactSection !== section)) {
+            expect(panel.hidden).toBe(true)
+            expect(panel.style.display).toBe('none')
+            expect(panel.inert).toBe(true)
+        }
+        window.dispatchEvent(new Event('scroll'))
+        await page.render()
+        expect(visible(app)).toEqual(section === 'personal' ? ['personal','personal'] : [section])
+        expect(app.appContainer.querySelector('.page').dataset.settingsSection).toBe(section)
+    })
+    it('switches categories without revealing other panels and keeps full original settings', async () => {
+        const { app } = makeApp()
+        const page = new SettingsPage(app)
+        await page.render(new URLSearchParams('section=about'))
+        expect(visible(app)).toEqual(['about'])
+        await page.render(new URLSearchParams('section=backup'))
+        expect(visible(app)).toEqual(['backup'])
+        window.location.hash = '#settings'
+        await page.render(new URLSearchParams())
+        expect(visible(app)).toEqual(['accounts','personal','personal','backup','lab','about','sponsor'])
+    })
+})

@@ -30,6 +30,7 @@ import { NotificationService } from './notificationService.js'
 import { ThemeManager } from './themeManager.js'
 import { AIService } from './aiService.js'
 import { Router } from './router.js'
+import { initCompactLayout } from './compactLayout.js'
 import { GuideManager } from './tourManager.js'
 import { escapeHTML } from './utils.js'
 import { ensureAccess } from './accessGate.js'
@@ -305,6 +306,7 @@ export class EasyAccountingApp {
         }
 
         // Start Router
+        initCompactLayout(this)
         this.router.init()
 
         // 偵測並設定 Capacitor 原生環境

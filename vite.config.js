@@ -167,9 +167,10 @@ function devDefinePlugin(defMap) {
 
 export default defineConfig({
     plugins: [
-        legacy({
-            targets: ['defaults', 'not IE 11'],
-        }),
+        // The self-host CSP blocks the legacy plugin's data: script probes.
+        ...(process.env.JIJUN_SELF_HOST_BUILD === '1'
+            ? []
+            : [legacy({ targets: ['defaults', 'not IE 11'] })]),
         serviceWorkerVersionPlugin(),
         noIndexPlugin(),
         devDefinePlugin(defines),

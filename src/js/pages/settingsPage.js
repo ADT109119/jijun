@@ -13,7 +13,7 @@ export class SettingsPage {
         this.app = app
     }
 
-    async render() {
+    async render(params) {
         const isAndroidApk = typeof window !== 'undefined' && 
                              window.Capacitor && 
                              window.Capacitor.isNativePlatform?.() && 
@@ -32,7 +32,7 @@ export class SettingsPage {
                 <div class="p-4 space-y-6">
 
                     <!-- 1. 帳務功能模組 (原實驗功能成熟移出) -->
-                    <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
+                    <div data-compact-section="accounts" class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <div class="px-4 pt-4 pb-2">
                             <h3 class="text-wabi-primary text-base font-bold">帳務功能</h3>
                             <p class="text-xs text-wabi-text-secondary">進階帳務與資金追蹤管理工具</p>
@@ -130,7 +130,7 @@ export class SettingsPage {
                     </div>
 
                     <!-- 2. 系統偏好設定 (進入內層 PreferencesPage) -->
-                    <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
+                    <div data-compact-section="personal" class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">系統偏好</h3>
                         ${this.createSettingItem('fa-solid fa-sliders', '記帳與偏好設定', 'preferences-btn', '計算機小鍵盤、明細預設範圍、每日提醒、餘額警示')}
                         ${isAndroidApk ? this.createSettingItem('fa-solid fa-barcode', '設定發票載具', 'set-invoice-carrier-btn') : ''}
@@ -153,7 +153,7 @@ export class SettingsPage {
                     </div>
 
                     <!-- 3. 外觀與個人化 -->
-                    <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
+                    <div data-compact-section="personal" class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">外觀與個人化</h3>
                         
                         <!-- 外觀模式快速切換 (跟隨系統 / 淺色 / 深色) -->
@@ -188,7 +188,7 @@ export class SettingsPage {
                     </div>
 
                     <!-- 4. 資料管理 -->
-                    <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
+                    <div data-compact-section="backup" class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">資料管理</h3>
                         ${this.createSettingItem('fa-solid fa-book-bookmark', '帳本管理', 'manage-ledgers-btn', '切換、建立或管理多人共用帳本')}
                         ${this.createSettingItem('fa-solid fa-cloud', '雲端備份&同步', 'cloud-sync-btn', 'Google Drive 與自架伺服器同步設定')}
@@ -198,7 +198,7 @@ export class SettingsPage {
                     </div>
 
                     <!-- 5. 實驗室 (Lab) -->
-                    <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
+                    <div data-compact-section="lab" class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">實驗室 (Lab)</h3>
                         <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between py-2">
                             <div class="flex items-center gap-4">
@@ -226,7 +226,7 @@ export class SettingsPage {
                     </div>
 
                     <!-- 6. 關於與系統 -->
-                    <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
+                    <div data-compact-section="about" class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">關於與系統</h3>
                         ${this.createSettingItem('fa-solid fa-arrows-rotate', '檢查更新', 'check-update-btn')}
                         ${this.createSettingItem('fa-solid fa-cloud-arrow-down', '強制更新', 'force-update-btn', '清除快取並重新載入最新版本')}
@@ -258,7 +258,7 @@ export class SettingsPage {
                     </div>
 
                     <!-- 7. 贊助作者 -->
-                    <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
+                    <div data-compact-section="sponsor" class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">贊助作者</h3>
                         <a href="https://buymeacoffee.com/thewalkingfish" target="_blank" rel="noopener noreferrer" class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between hover:bg-wabi-bg/50">
                             <div class="flex items-center gap-4">
@@ -284,6 +284,26 @@ export class SettingsPage {
                 </div>
             </div>
         `
+        // A section route is an isolated view, not a scroll anchor into
+        // the full settings page. Keep hidden nodes for legacy listeners.
+        // Internal re-renders (e.g. reward updates) inherit the active route.
+        const [route, query] = window.location.hash.slice(1).split('?')
+        const section = (params ?? (route === 'settings' ? new URLSearchParams(query) : null))?.get('section')
+        const titles = { accounts: '帳務功能', personal: '個人化設定', backup: '備份／還原', lab: '實驗室 (Lab)', sponsor: '贊助作者', about: '關於與系統' }
+        if (section && Object.hasOwn(titles, section)) {
+            const page = this.app.appContainer.querySelector('.page')
+            page.dataset.settingsSection = section
+            page.querySelector('h2').textContent = titles[section]
+            for (const panel of page.querySelectorAll('[data-compact-section]')) {
+                const excluded = panel.dataset.compactSection !== section
+                panel.hidden = excluded
+                panel.inert = excluded
+                if (excluded) panel.style.display = 'none'
+            }
+            // No oversized bottom spacer from the original mobile layout.
+            const spacer = page.querySelector('.pb-24')
+            if (spacer) spacer.hidden = true
+        }
         await this.setupSettingsPageListeners()
 
         // 系統偏好設定

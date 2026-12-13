@@ -1,4 +1,6 @@
 import { RecordsListManager } from '../recordsList.js'
+import { attachQuickEntry } from '../compactQuickEntry.js'
+import { formatDateToString, showToast, findDebtForRecord, buildDebtLookupMaps, customConfirm } from '../utils.js'
 
 export class RecordsPage {
     constructor(app) {
@@ -11,9 +13,10 @@ export class RecordsPage {
             this._recordsListManager.destroy()
         }
         this.app.appContainer.innerHTML = `
-            <div class="page active p-4 pb-24 md:pb-8 max-w-3xl mx-auto">
+            <div class="page active p-4 pb-24 md:pb-8 max-w-3xl mx-auto compact-records-page">
+                <div class="compact-records-toolbar">
                 <!-- Header -->
-                <div class="flex items-center pb-2 justify-between">
+                <div class="flex items-center pb-2 justify-between compact-records-date">
                     <button id="prev-period-btn" class="w-10 h-10 flex items-center justify-center text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-bg rounded-full transition-colors">
                         <i class="fa-solid fa-chevron-left"></i>
                     </button>
@@ -24,7 +27,7 @@ export class RecordsPage {
                 </div>
 
                 <!-- Search Bar -->
-                <div class="mb-4 relative">
+                <div class="mb-4 relative compact-records-search">
                     <i class="fa-solid fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-wabi-text-secondary"></i>
                     <input type="text" id="records-search-input" class="w-full pl-10 pr-10 py-2 bg-wabi-surface border border-wabi-border rounded-lg outline-none focus:ring-2 focus:ring-wabi-primary transition-all text-wabi-text-primary text-sm placeholder-gray-400" placeholder="搜尋紀錄備註或金額...">
                     <button id="records-clear-search-btn" class="hidden absolute right-3 top-1/2 transform -translate-y-1/2 text-wabi-text-secondary hover:text-wabi-primary p-1 focus:outline-none transition-colors" aria-label="清空搜尋">
@@ -41,7 +44,7 @@ export class RecordsPage {
                 </div>
 
                 <!-- Type & Category Filters -->
-                <div class="flex gap-2 py-2 overflow-x-auto">
+                <div class="flex gap-2 py-2 overflow-x-auto compact-records-filters">
                     <div id="records-type-filter" class="flex items-center justify-center rounded-lg bg-gray-200/50 p-1">
                         <button data-type="all" class="type-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium bg-wabi-surface text-wabi-primary shadow-sm">全部</button>
                         <button data-type="expense" class="type-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium text-wabi-text-secondary">支出</button>
@@ -61,8 +64,20 @@ export class RecordsPage {
                     </button>
                 </div>
 
+                <a class="compact-records-full-add" href="#add"><i class="fa-solid fa-plus" aria-hidden="true"></i> 完整新增紀錄</a>
+                </div>
+                <form class="compact-quick-entry" hidden>
+                    <input name="date" type="date" aria-label="日期" required>
+                    <select name="type" aria-label="收支類型"><option value="expense">支出</option><option value="income">收入</option></select>
+                    <select name="accountId" aria-label="帳戶"></select>
+                    <select name="category" aria-label="分類" required></select>
+                    <input name="description" type="text" aria-label="備註" placeholder="備註">
+                    <input name="amount" type="text" inputmode="decimal" aria-label="金額" placeholder="金額" required>
+                    <button name="save" type="submit">儲存</button>
+                    <span role="status" aria-live="polite"></span>
+                </form>
                 <!-- Summary Cards -->
-                <div class="grid grid-cols-3 gap-3 my-4">
+                <div class="grid grid-cols-3 gap-3 my-4 compact-records-summary">
                     <div class="bg-wabi-surface p-3 rounded-lg shadow-sm border border-wabi-border text-center">
                         <div class="text-sm text-wabi-text-secondary">筆數</div>
                         <div id="record-count" class="text-lg font-bold text-wabi-primary">0</div>
@@ -97,6 +112,8 @@ export class RecordsPage {
                 recordsListManager.highlightGroupId = groupIdParam
             }
         }
-        recordsListManager.init()
+        const initialization = recordsListManager.init()
+        attachQuickEntry(this.app, recordsListManager, pageElement, {formatDateToString, showToast, findDebtForRecord, buildDebtLookupMaps, customConfirm}, initialization)
+        Promise.resolve(initialization).catch(error => console.error('Records initialization failed', error))
     }
 }
