@@ -448,6 +448,9 @@ export class RetirementReport {
                         : annualReturn + normalRandom(rand) * volatility
                 const r = Math.max(-1, rawR)
                 balance = balance * (1 + r) + annualNet
+                if (!Number.isFinite(balance) || balance > 1e15) {
+                    balance = 1e15
+                }
                 if (balance < 0) {
                     depleted = true
                     depletionYear = y

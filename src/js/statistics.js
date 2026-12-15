@@ -1,7 +1,17 @@
 import { Chart, registerables } from 'chart.js'
 import 'chartjs-adapter-date-fns'
 import { zhTW } from 'date-fns/locale'
-import { formatCurrency, getDateRange, escapeHTML, getSafeIconClass, isSafeHexColor } from './utils.js'
+import {
+    formatCurrency,
+    getDateRange,
+    escapeHTML,
+    getSafeIconClass,
+    isSafeHexColor,
+    calculateEffectiveRecordAmount,
+    buildDebtLookupMaps,
+    findDebtForRecord,
+    isDebtSettlementRecord,
+} from './utils.js'
 import { createDateRangeModal } from './datePickerModal.js'
 import { computeNetCashflowBalance } from './dataService.js'
 
@@ -14,6 +24,9 @@ export class StatisticsManager {
         this.container = null
         this.modalsContainer = null
         this.charts = {}
+        this._destroyed = false
+        this._renderToken = 0
+        this._heatmapToken = 0
         this.accounts = []
         this.advancedModeEnabled = false
         this.contacts = []
@@ -29,6 +42,8 @@ export class StatisticsManager {
 
     async renderStatisticsPage(container) {
         this.container = container
+        this._destroyed = false
+        const renderToken = ++this._renderToken
 
         const advancedMode = await this.dataService.getSetting(
             'advancedAccountModeEnabled'
@@ -111,6 +126,13 @@ export class StatisticsManager {
                 `
                 : ''
 
+        if (
+            this._destroyed ||
+            renderToken !== this._renderToken ||
+            !this.container
+        ) {
+            return
+        }
         this.container.innerHTML = `
 
         
@@ -285,6 +307,8 @@ export class StatisticsManager {
     }
 
     async loadStatisticsData() {
+        if (this._destroyed || !this.container) return
+        const renderToken = this._renderToken
         const dateRange =
             this.filters.period === 'custom' && this.filters.customStartDate
                 ? {
@@ -301,12 +325,20 @@ export class StatisticsManager {
             offsetTransfers,
             this.filters.selectedContactId ?? null
         )
+        if (
+            this._destroyed ||
+            renderToken !== this._renderToken ||
+            !this.container
+        ) {
+            return
+        }
 
         // Handle Account Balance display (#BAL-DRY：統一委派全站帳戶餘額單一真相源，與帳戶管理頁語意一致)
         const accountBalanceCard = this.container.querySelector(
             '#stats-account-balance-card'
         )
         if (
+            accountBalanceCard &&
             this.advancedModeEnabled &&
             this.filters.selectedAccountId !== null
         ) {
@@ -338,14 +370,24 @@ export class StatisticsManager {
                         debts
                     )
                 }
+                if (
+                    this._destroyed ||
+                    renderToken !== this._renderToken ||
+                    !this.container
+                ) {
+                    return
+                }
 
                 const accountBalanceEl = accountBalanceCard.querySelector(
                     '#stats-account-balance'
                 )
-                accountBalanceEl.textContent = formatCurrency(currentBalance)
+                if (accountBalanceEl) {
+                    accountBalanceEl.textContent =
+                        formatCurrency(currentBalance)
+                }
                 accountBalanceCard.classList.remove('hidden')
             }
-        } else {
+        } else if (accountBalanceCard) {
             accountBalanceCard.classList.add('hidden')
         }
 
@@ -410,21 +452,23 @@ export class StatisticsManager {
     }
 
     updateSummaryCards(stats) {
+        if (!this.container) return
         const netBalance = stats.totalIncome - stats.totalExpense
-        this.container.querySelector('#stats-total-income').textContent =
-            formatCurrency(stats.totalIncome)
-        this.container.querySelector('#stats-total-expense').textContent =
-            formatCurrency(stats.totalExpense)
-        this.container.querySelector('#stats-net-balance').textContent =
-            formatCurrency(netBalance)
-        this.container.querySelector('#stats-net-balance').className =
-            `text-2xl font-bold tracking-tight ${netBalance >= 0 ? 'text-wabi-income' : 'text-wabi-expense'}`
+        const incomeEl = this.container.querySelector('#stats-total-income')
+        const expenseEl = this.container.querySelector('#stats-total-expense')
+        const netEl = this.container.querySelector('#stats-net-balance')
+        if (incomeEl) incomeEl.textContent = formatCurrency(stats.totalIncome)
+        if (expenseEl) expenseEl.textContent = formatCurrency(stats.totalExpense)
+        if (netEl) {
+            netEl.textContent = formatCurrency(netBalance)
+            netEl.className = `text-2xl font-bold tracking-tight ${netBalance >= 0 ? 'text-wabi-income' : 'text-wabi-expense'}`
+        }
     }
 
     renderTrendChart(dailyData, dateRange) {
-        const ctx = this.container
-            .querySelector('#stats-trend-chart')
-            .getContext('2d')
+        const canvas = this.container?.querySelector('#stats-trend-chart')
+        if (!canvas) return
+        const ctx = canvas.getContext('2d')
         if (this.charts.trend) this.charts.trend.destroy()
 
         const labels = Object.keys(dailyData).sort()
@@ -497,9 +541,10 @@ export class StatisticsManager {
     }
 
     renderExpenseDonutChart(expenseData) {
-        const container = this.container.querySelector(
+        const container = this.container?.querySelector(
             '#stats-expense-donut-container'
         )
+        if (!container) return
         if (this.charts.expenseDonut) this.charts.expenseDonut.destroy()
 
         const totalExpense = Object.values(expenseData).reduce(
@@ -623,9 +668,10 @@ export class StatisticsManager {
     }
 
     renderIncomeDonutChart(incomeData) {
-        const container = this.container.querySelector(
+        const container = this.container?.querySelector(
             '#stats-income-donut-container'
         )
+        if (!container) return
         if (this.charts.incomeDonut) this.charts.incomeDonut.destroy()
 
         const totalIncome = Object.values(incomeData).reduce((a, b) => a + b, 0)
@@ -766,34 +812,92 @@ export class StatisticsManager {
     }
 
     async renderAnnualHeatmap(dateRange) {
+        if (this._destroyed || !this.container) return
+        if (!this.container.querySelector('#stats-heatmap-container')) return
+
+        const renderToken = this._renderToken
+        const heatmapToken = ++this._heatmapToken
+
+        // Determine target year locally (avoid UTC year-shift from new Date('YYYY-MM-DD'))
+        let targetYear
+        if (dateRange && typeof dateRange.startDate === 'string') {
+            const [parsedYear] = dateRange.startDate.split('-').map(Number)
+            targetYear = Number.isFinite(parsedYear)
+                ? parsedYear
+                : new Date().getFullYear()
+        } else {
+            targetYear = new Date().getFullYear()
+        }
+
+        // Fetch expense records for the target year, applying active account filter
+        const queryFilters = {
+            startDate: `${targetYear}-01-01`,
+            endDate: `${targetYear}-12-31`,
+            type: 'expense',
+        }
+        if (
+            this.filters.selectedAccountId !== null &&
+            this.filters.selectedAccountId !== undefined
+        ) {
+            queryFilters.accountId = this.filters.selectedAccountId
+        }
+        let records = (await this.dataService.getRecords(queryFilters)) || []
+
+        // Exclude transfers, debt settlements (debt_collection, debt_repayment), and balance adjustments
+        records = records.filter(
+            r => r.category !== 'transfer' && !isDebtSettlementRecord(r)
+        )
+
+        // Pre-fetch debts for effective amount calculation & contact filtering (consistent with getStatistics)
+        const allDebts =
+            typeof this.dataService.getDebts === 'function'
+                ? (await this.dataService.getDebts({ allLedgers: true })) || []
+                : []
+        if (
+            this._destroyed ||
+            renderToken !== this._renderToken ||
+            heatmapToken !== this._heatmapToken ||
+            !this.container
+        ) {
+            return
+        }
         const container = this.container.querySelector(
             '#stats-heatmap-container'
         )
         if (!container) return
-
-        // Clear previous content to prevent duplication
+        // 所有非同步查詢完成並確認非過期呼叫後再清空重繪，避免快速切換篩選造成重複 append 742 格
         container.innerHTML = ''
 
-        // Determine target year from current filters
-        // Default to current year if no range provided (shouldn't happen via loadStatisticsData)
-        const targetDate = dateRange
-            ? new Date(dateRange.startDate)
-            : new Date()
-        const targetYear = targetDate.getFullYear()
+        const debtMaps = buildDebtLookupMaps(allDebts)
 
-        // Fetch all expense records for the target year
-        const records = await this.dataService.getRecords({
-            startDate: `${targetYear}-01-01`,
-            endDate: `${targetYear}-12-31`,
-            type: 'expense',
-        })
+        if (
+            this.filters.selectedContactId !== null &&
+            this.filters.selectedContactId !== undefined
+        ) {
+            const targetContactId = String(this.filters.selectedContactId)
+            records = records.filter(r => {
+                const debt = findDebtForRecord(r, debtMaps)
+                const cid = debt ? debt.contactId : r.contactId
+                return (
+                    cid !== null &&
+                    cid !== undefined &&
+                    String(cid) === targetContactId
+                )
+            })
+        }
 
-        // Group by date
+        // Group by date using effective record amount
         const dailyCounts = {}
         let maxAmount = 0
         records.forEach(r => {
+            const debt = findDebtForRecord(r, debtMaps)
+            const isGroupSettled = r.groupStatus === 'settled'
+            const effectiveAmount = calculateEffectiveRecordAmount(r, debt, {
+                isGroupSettled,
+            })
+            if (effectiveAmount === 0) return
             const date = r.date // YYYY-MM-DD
-            dailyCounts[date] = (dailyCounts[date] || 0) + r.amount
+            dailyCounts[date] = (dailyCounts[date] || 0) + effectiveAmount
             if (dailyCounts[date] > maxAmount) maxAmount = dailyCounts[date]
         })
 
@@ -860,6 +964,9 @@ export class StatisticsManager {
     }
 
     destroy() {
+        this._destroyed = true
+        this._renderToken += 1
+        this._heatmapToken += 1
         Object.values(this.charts).forEach(chart => chart?.destroy())
         this.charts = {}
     }

@@ -844,5 +844,89 @@ describe('信用卡「即時消費」與「出帳明細」功能測試', () => {
             )
             expect(cardPaysAfter).toHaveLength(1)
         })
+
+        it('曾有已結清歷史紀錄帳單且另含未記帳未繳帳單時，不得把當期未出帳消費誤歸零，且提前繳款仍正確扣減', async () => {
+            const cardId = await ds.addAccount({
+                name: '中信商務卡',
+                type: 'credit_card',
+                balance: 0,
+                creditLimit: 50000,
+                statementDay: 20,
+                dueDay: 5,
+            })
+
+            // 2026-08 期：已記帳消費 $5,000 並已標記期別繳清 $5,000
+            await ds.addRecord({
+                type: 'expense',
+                category: 'food',
+                amount: 5000,
+                date: '2026-09-01',
+                accountId: cardId,
+                description: '前期消費',
+            })
+            await ds.addRecord({
+                type: 'income',
+                category: 'debt_repayment',
+                amount: 5000,
+                date: '2026-10-05',
+                accountId: cardId,
+                description: '[卡費扣繳] 2026-08 期',
+            })
+
+            // 2026-09 期帳單 $3,000 未繳（對應明細未記帳，例如手動補登或年費）
+            // 注意：recalculateStatement 會以已記帳紀錄重算；模擬手動調整或未記帳前期帳單：
+            // 改於 2026-10-10 消費 $1,000 + 手動帳單額外年費（透過 spy 保留 billedDueTotal = 3000）
+            await ds.addCreditStatement({
+                accountId: cardId,
+                period: '2026-09',
+                statementDate: new Date('2026-10-20').getTime(),
+                dueDate: new Date('2026-11-05').getTime(),
+                amount: 3000,
+                status: 'unpaid',
+                ledgerId: 1,
+            })
+            const recalcSpy = vi
+                .spyOn(ds, 'recalculateStatement')
+                .mockResolvedValue(null)
+
+            // 2026-10 期（10/21 ~ 11/20）當期未出帳消費 $1,000
+            await ds.addRecord({
+                type: 'expense',
+                category: 'shopping',
+                amount: 1000,
+                date: '2026-11-01',
+                accountId: cardId,
+                description: '當期刷卡',
+            })
+
+            try {
+                const refDate = new Date(2026, 10, 10) // 2026-11-10
+                const info = await ds.getCreditCardBillingInfo(cardId, refDate)
+
+                expect(info.billedDueTotal).toBe(3000)
+                expect(info.unbilledTotal).toBe(1000)
+                expect(info.totalDebt).toBe(4000)
+                expect(info.availableCredit).toBe(46000)
+
+                // 若使用者提前繳納 $400 當期未出帳卡費（未標記前期）
+                await ds.addRecord({
+                    type: 'income',
+                    category: 'transfer',
+                    amount: 400,
+                    date: '2026-11-08',
+                    accountId: cardId,
+                    description: '提前繳納本期卡費',
+                })
+                const afterEarlyPay = await ds.getCreditCardBillingInfo(
+                    cardId,
+                    refDate
+                )
+                expect(afterEarlyPay.unbilledTotal).toBe(600)
+                expect(afterEarlyPay.totalDebt).toBe(3600)
+                expect(afterEarlyPay.availableCredit).toBe(46400)
+            } finally {
+                recalcSpy.mockRestore()
+            }
+        })
     })
 })

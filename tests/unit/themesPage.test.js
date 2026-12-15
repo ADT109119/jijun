@@ -79,6 +79,7 @@ function makeApp({
     themes = [CUSTOM_THEME, DARK_BUILTIN],
     activeThemeId = null,
     mode = THEME_MODES.SYSTEM,
+    systemDark = null,
 } = {}) {
     document.body.innerHTML = ''
     const appContainer = document.createElement('div')
@@ -95,6 +96,11 @@ function makeApp({
     const themeManager = {
         themeMode: mode,
         setThemeMode,
+        isSystemDarkMode: vi.fn(() =>
+            systemDark !== null
+                ? systemDark
+                : document.documentElement.classList.contains('dark')
+        ),
         sanitizeSVGToString: vi.fn(svg => svg),
     }
     // 讓 re-render 讀取 setThemeMode 設定後的新 mode
@@ -192,9 +198,9 @@ describe('ThemesPage - render()', () => {
         expect(app.appContainer.querySelectorAll('.custom-theme-item')).toHaveLength(0)
     })
 
-    it('dark class 存在時跟隨系統顯示「目前：深色」', async () => {
-        document.documentElement.classList.add('dark')
-        const { app } = makeApp({ mode: THEME_MODES.SYSTEM })
+    it('跟隨系統卡片顯示真實 OS 深淺色狀態（不誤讀 App 當前 dark class）', async () => {
+        document.documentElement.classList.remove('dark')
+        const { app } = makeApp({ mode: THEME_MODES.LIGHT, systemDark: true })
         const page = new ThemesPage(app)
         await page.render()
         expect(app.appContainer.textContent).toContain('目前：深色')

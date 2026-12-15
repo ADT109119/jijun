@@ -19,6 +19,7 @@ vi.mock('../../src/js/comparisonReport.js', () => ({
 
 vi.mock('../../src/js/utils.js', () => ({
     formatCurrency: vi.fn(v => String(v)),
+    showToast: vi.fn(),
     escapeHTML: vi.fn(s =>
         String(s)
             .replace(/&/g, '&amp;')
@@ -436,7 +437,16 @@ describe('ComparisonPage - 去年同月快捷', () => {
         comp.getAvailablePeriods = vi.fn(type =>
             Promise.resolve(
                 type === 'month'
-                    ? ['2025-01', '2025-02', '2025-03', '2025-04']
+                    ? [
+                          '2024-01',
+                          '2024-02',
+                          '2024-03',
+                          '2024-04',
+                          '2025-01',
+                          '2025-02',
+                          '2025-03',
+                          '2025-04',
+                      ]
                     : DEFAULT_YEARS
             )
         )
@@ -455,10 +465,30 @@ describe('ComparisonPage - 去年同月快捷', () => {
         )
     })
 
-    it('年度模式：點擊快捷不改變選取（僅月份模式合併）', async () => {
+    it('月份模式但無去年同月資料時顯示提示且維持原選取', async () => {
+        const { showToast } = await import('../../src/js/utils.js')
+        showToast.mockClear()
+        comp.getAvailablePeriods = vi.fn(type =>
+            Promise.resolve(
+                type === 'month' ? ['2026-02', '2026-03'] : DEFAULT_YEARS
+            )
+        )
+        await globalThis.__page.render()
+        getContainer().querySelector('#comp-lastyear-btn').click()
+        expect(showToast).toHaveBeenCalledWith(
+            '找不到對應的去年同月資料',
+            'info'
+        )
+        expect(getCheckedValues().sort()).toEqual(['2026-02', '2026-03'])
+    })
+
+    it('年度模式：隱藏並停用去年同月快捷按鈕', async () => {
         await globalThis.__page.render()
         getContainer().querySelector('#comp-period-year').click()
-        getContainer().querySelector('#comp-lastyear-btn').click()
+        const btn = getContainer().querySelector('#comp-lastyear-btn')
+        expect(btn.classList.contains('hidden')).toBe(true)
+        expect(btn.disabled).toBe(true)
+        btn.click()
         expect(getCheckedValues().sort()).toEqual(['2025', '2026'])
         expect(getCountText()).toBe('2')
     })

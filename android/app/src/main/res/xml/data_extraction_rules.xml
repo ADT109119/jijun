@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+（API 31+）資料備份與換機轉移規則：僅備份單一 SQLite .db、附件目錄與 Widget 設定 -->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="database" path="EasyAccountingDB.db" />
+        <include domain="file" path="jijun_files/" />
+        <include domain="sharedpref" path="WidgetData.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="EasyAccountingDB.db" />
+        <include domain="file" path="jijun_files/" />
+        <include domain="sharedpref" path="WidgetData.xml" />
+    </device-transfer>
+</data-extraction-rules>

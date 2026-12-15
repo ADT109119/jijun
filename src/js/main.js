@@ -202,6 +202,20 @@ export class EasyAccountingApp {
         }
 
         this.processRecurringTransactions()
+            .then(updatedCount => {
+                const currentRoute = (window.location.hash || '').split('?')[0]
+                if (
+                    updatedCount > 0 &&
+                    currentRoute === '#recurring' &&
+                    !document.getElementById('recurring-tx-modal') &&
+                    this.router?.currentPage?.render
+                ) {
+                    this.router.currentPage.render()
+                }
+            })
+            .catch(err => {
+                console.error('[Recurring] 啟動自動處理固定收支失敗:', err)
+            })
         this.processAmortizations()
         this.processCreditCardStatements()
         this._setupCreditAutoPayScheduler()
@@ -481,8 +495,16 @@ export class EasyAccountingApp {
             }
         }
 
+        let updatedCount = 0
         for (const tx of recurringTxs) {
             try {
+                const interval = Number(tx.interval)
+                if (!Number.isInteger(interval) || interval < 1) {
+                    console.warn(
+                        `[Recurring] 週期交易「${tx.description || '(無名稱)'}」的間隔無效 (${tx.interval})，已跳過`
+                    )
+                    continue
+                }
                 let { nextDueDate } = tx
                 // #EOM-E2 月底收斂錨定日：以原始起始日的「日」為準（每月 31 日房租
                 // 在 2 月落 2/28、3 月回 3/31，不會逐期漂移）。舊資料無 startDate
@@ -593,6 +615,7 @@ export class EasyAccountingApp {
                     await this.dataService.updateRecurringTransaction(tx.id, {
                         nextDueDate,
                     })
+                    updatedCount++
                 }
             } catch (error) {
                 console.error(
@@ -601,6 +624,7 @@ export class EasyAccountingApp {
                 )
             }
         }
+        return updatedCount
     }
 
     // ==================== 欠款紀錄完整性檢查 ====================

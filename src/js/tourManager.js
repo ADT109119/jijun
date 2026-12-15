@@ -510,15 +510,31 @@ export class GuideManager {
         const margin = 12
         const offset = 12
 
-        // 無目標元素時居中顯示
+        // 無目標元素時居中顯示（不使用 translateX(-50%)，避免與 animate-modal-pop 的 transform 動畫衝突導致行動端向右溢出）
         if (!targetEl || typeof targetEl.getBoundingClientRect !== 'function') {
-            bubble.style.left = '50%'
-            bubble.style.top = '25%'
-            bubble.style.transform = 'translateX(-50%)'
+            bubble.style.transform = ''
+            const maxWidth = Math.max(200, vw - 32)
+            bubble.style.maxWidth = `${maxWidth}px`
+            const bubbleRect =
+                typeof bubble.getBoundingClientRect === 'function'
+                    ? bubble.getBoundingClientRect()
+                    : { width: 288, height: 190 }
+            const bw = Math.min(
+                bubble.offsetWidth || bubbleRect.width || 288,
+                maxWidth
+            )
+            const bh = bubble.offsetHeight || bubbleRect.height || 190
+            const left = Math.max(16, Math.round((vw - bw) / 2))
+            const minTop = margin
+            const maxTop = Math.max(minTop, vh - bh - margin)
+            const top = Math.max(minTop, Math.min(Math.round(vh * 0.25), maxTop))
+            bubble.style.left = `${left}px`
+            bubble.style.top = `${top}px`
             return
         }
 
         bubble.style.transform = '' // 清除居中 transform
+        bubble.style.maxWidth = ''
 
         const rect = targetEl.getBoundingClientRect()
         const bw = bubble.offsetWidth || 288
@@ -873,7 +889,6 @@ export class GuideManager {
         const tourMap = {
             debts: 'debts',
             groups: 'groups',
-            contacts: 'debts',
             accounts: 'accounts',
             ledgers: 'ledgers',
             statistics: 'statistics',

@@ -13,7 +13,7 @@
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.google.android.gms.common.** { *; }
 
-# Widget
+# Widget & Native Plugins
 -keep class com.walkingfish.easyaccounting.** { *; }
 
 # JavaScript interface (WebView JS bridge)
@@ -21,9 +21,14 @@
     <methods>;
 }
 
-# 保留所有 PluginMethod 註解的方法
+# 保留所有 CapacitorPlugin 類別與 PluginMethod 註解的方法
 -keepattributes RuntimeVisibleAnnotations
--keep @com.getcapacitor.PluginMethod * { *; }
+-keep @com.getcapacitor.annotation.CapacitorPlugin public class * extends com.getcapacitor.Plugin {
+    @com.getcapacitor.PluginMethod public *;
+}
+-keepclassmembers class * extends com.getcapacitor.Plugin {
+    @com.getcapacitor.PluginMethod <methods>;
+}
 
 # 保留 SourceFile 和 LineNumberTable 以便除錯
 -keepattributes SourceFile,LineNumberTable

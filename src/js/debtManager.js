@@ -784,20 +784,21 @@ export class DebtManager {
             const isHighlighted = this.highlightDebtId === debt.id
 
             const record = debt.recordId ? recordsMap.get(debt.recordId) : null
-            const catId = record?.category || debt.category || debt.description
+            const explicitCatId = record?.category || debt.category || null
+            const lookupCatId = explicitCatId || debt.description
             const recType =
                 record?.type ||
                 (debt.type === 'receivable' ? 'expense' : 'income')
-            const categoryObj = catId
-                ? getCategoryById(recType, catId) ||
+            const categoryObj = lookupCatId
+                ? getCategoryById(recType, lookupCatId) ||
                   getCategoryById(
                       recType === 'expense' ? 'income' : 'expense',
-                      catId
+                      lookupCatId
                   )
                 : null
             const hasCustomDescription =
-                debt.description &&
-                debt.description !== catId &&
+                Boolean(debt.description) &&
+                debt.description !== explicitCatId &&
                 (!categoryObj || debt.description !== categoryObj.id)
 
             debtHtmlMap[debt.id] = `
@@ -2554,8 +2555,7 @@ export class DebtManager {
                     )
                     closeModal()
                     showToast('群組已結清並產生結清紀錄', 'success')
-                    await this.updateSummaryCards()
-                    await this.loadDebtList()
+                    await this.refreshCurrentView()
                 } catch (e) {
                     console.error('Failed to settle group:', e)
                     customAlert('結清失敗，請稍後再試')
@@ -3010,8 +3010,12 @@ export class DebtManager {
                                 await this.dataService.deleteRecord(repRec.id)
                             }
                         }
+                        const restoredStatus =
+                            targetRec.debtId || targetRec.isDebt
+                                ? 'active'
+                                : 'project'
                         await this.dataService.updateRecord(targetRec.id, {
-                            groupStatus: 'active',
+                            groupStatus: restoredStatus,
                         })
                         await this.dataService.recalculateGroupState(groupId)
                         if (typeof showToast === 'function')
@@ -3082,8 +3086,10 @@ export class DebtManager {
                             }
                         }
                     }
+                    const restoredStatus =
+                        r.debtId || r.isDebt ? 'active' : 'project'
                     await this.dataService.updateRecord(r.id, {
-                        groupStatus: 'active',
+                        groupStatus: restoredStatus,
                     })
                 }
                 await this.dataService.recalculateGroupState(groupId)

@@ -556,6 +556,25 @@ export class SyncSettingsPage {
                 // 標準化比對（setServerUrl 內部會去除結尾斜線，
                 // 輸入 https://foo.com/ 不應誤觸「更換伺服器」）
                 const normalizedUrl = rawUrl.replace(/\/+$/, '')
+                // 先驗證 URL 格式與通訊協定，避免無效網址觸發誤登出或未捕獲例外
+                let parsedUrl
+                try {
+                    parsedUrl = new URL(normalizedUrl)
+                } catch {
+                    showToast('伺服器網址格式不正確', 'error')
+                    return
+                }
+                if (
+                    parsedUrl.protocol !== 'https:' &&
+                    parsedUrl.protocol !== 'http:'
+                ) {
+                    showToast('伺服器網址通訊協定必須為 http 或 https', 'error')
+                    return
+                }
+                if (parsedUrl.username || parsedUrl.password) {
+                    showToast('伺服器網址不得包含帳號密碼', 'error')
+                    return
+                }
                 const currentUrl = ss.getServerUrl().replace(/\/+$/, '')
                 // 自架已登入且變更地址 → 舊憑證將失效（401 自動登出），先主動登出避免狀態脫鉤
                 if (ss.isSelfHostMode() && normalizedUrl !== currentUrl) {
@@ -567,9 +586,13 @@ export class SyncSettingsPage {
                     showToast('已登出原自架帳號，請登入新伺服器', 'info')
                     this.activeMode = null // 登出後重新推導 selector
                 }
-                await ss.setServerUrl(normalizedUrl)
-                showToast('伺服器 URL 已儲存', 'success')
-                await this.render()
+                try {
+                    await ss.setServerUrl(normalizedUrl)
+                    showToast('伺服器 URL 已儲存', 'success')
+                    await this.render()
+                } catch (err) {
+                    showToast(err?.message || '儲存伺服器 URL 失敗', 'error')
+                }
             })
         }
 

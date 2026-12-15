@@ -405,6 +405,16 @@ export class RecurringPage {
         modal
             .querySelector('#save-recurring-btn')
             .addEventListener('click', async () => {
+                const newStartDate = modal.querySelector(
+                    '#recurring-start-date'
+                ).value
+                const preservedNextDueDate =
+                    isEdit &&
+                    txToEdit &&
+                    newStartDate === txToEdit.startDate &&
+                    txToEdit.nextDueDate
+                        ? txToEdit.nextDueDate
+                        : newStartDate
                 const data = {
                     description: modal.querySelector('#recurring-desc').value,
                     amount: parseFloat(
@@ -419,14 +429,11 @@ export class RecurringPage {
                           )
                         : null,
                     frequency: frequencySelect.value,
-                    interval: parseInt(
-                        modal.querySelector('#recurring-interval').value,
-                        10
+                    interval: Number(
+                        modal.querySelector('#recurring-interval').value
                     ),
-                    startDate: modal.querySelector('#recurring-start-date')
-                        .value,
-                    nextDueDate: modal.querySelector('#recurring-start-date')
-                        .value, // First due date is the start date
+                    startDate: newStartDate,
+                    nextDueDate: preservedNextDueDate,
                     skipRules: [],
                 }
 
@@ -483,6 +490,10 @@ export class RecurringPage {
                     !data.startDate
                 ) {
                     showToast('請填寫所有必要欄位', 'error')
+                    return
+                }
+                if (!Number.isInteger(data.interval) || data.interval < 1) {
+                    showToast('重複間隔必須為大於 0 的整數', 'error')
                     return
                 }
 

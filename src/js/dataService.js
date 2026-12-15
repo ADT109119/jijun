@@ -1,5 +1,9 @@
 import { openDB as idbOpenDB } from 'idb'
 import {
+    isNativeAndroidPlatform,
+    openNativeSqliteAdapter,
+} from './nativeSqliteAdapter.js'
+import {
     customConfirm,
     formatDateToString,
     clampDayToMonth,
@@ -205,6 +209,7 @@ class DataService {
         this.dbName = 'EasyAccountingDB'
         this.dbVersion = 15 // Schema v15: Record Groups (groupMeta store)
         this.db = null
+        this.storageBackend = 'indexeddb'
         this.useLocalStorage = false
         this.hookProvider = null // Function to trigger hooks
         this._syncDeviceId = localStorage.getItem('sync_device_id') || 'unknown'
@@ -246,11 +251,194 @@ class DataService {
         return payload
     }
 
+    /** 取得目前實際使用之儲存後端（'sqlite' | 'indexeddb' | 'localStorage'） */
+    getStorageBackend() {
+        if (this.useLocalStorage) return 'localStorage'
+        return this.storageBackend || 'indexeddb'
+    }
+
     async init() {
         this.initDiagnostics = null
         this._existingDbVersion = null
         try {
+            // ── Capacitor Android 原生路徑：改用原生 SQLite (WAL) 避免 WebView 資料遺失 ──
+            if (isNativeAndroidPlatform()) {
+                this.db = await openNativeSqliteAdapter(
+                    this.dbName,
+                    this.dbVersion,
+                    {
+                        openIdbForMigration: async () => {
+                            if (!openDB || typeof openDB !== 'function') {
+                                return null
+                            }
+                            if (typeof indexedDB === 'undefined') {
+                                return null
+                            }
+                            let targetVersion = this.dbVersion
+                            if (typeof indexedDB.databases === 'function') {
+                                // 僅在 indexedDB.databases() 明確回報舊 DB 存在且版本 > 0 時開啟，
+                                // 避免在全新裝置上誤建空白幽靈 IndexedDB
+                                const dbs = await indexedDB.databases()
+                                const match = (dbs || []).find(
+                                    d => d.name === this.dbName
+                                )
+                                if (
+                                    !match ||
+                                    !match.version ||
+                                    match.version <= 0
+                                ) {
+                                    return null
+                                }
+                                targetVersion = Math.max(
+                                    match.version,
+                                    this.dbVersion,
+                                    1
+                                )
+                            } else {
+                                // Android 6–9 舊版 WebView 無 indexedDB.databases()：
+                                // 僅當 localStorage 存在既有安裝痕跡時開啟舊 IDB 遷移，避免全新機建立幽靈 DB
+                                const hasLegacyMarker =
+                                    typeof localStorage !== 'undefined' &&
+                                    Boolean(
+                                        localStorage.getItem('activeLedgerId') ||
+                                            localStorage.getItem(
+                                                'app-last-seen-version'
+                                            ) ||
+                                            localStorage.getItem(
+                                                'app-current-version'
+                                            ) ||
+                                            localStorage.getItem(
+                                                'sync_device_id'
+                                            ) ||
+                                            localStorage.getItem(
+                                                'customCategories'
+                                            )
+                                    )
+                                if (!hasLegacyMarker) {
+                                    return null
+                                }
+                            }
+                            let blockedReject
+                            const blockedPromise = new Promise((_, reject) => {
+                                blockedReject = reject
+                            })
+                            let timeoutId = null
+                            const timeoutPromise = new Promise((_, reject) => {
+                                timeoutId = setTimeout(
+                                    () =>
+                                        reject(
+                                            new Error('idb_migration_timeout')
+                                        ),
+                                    8000
+                                )
+                            })
+                            const openPromise = openDB(
+                                this.dbName,
+                                targetVersion,
+                                {
+                                    upgrade: (
+                                        db,
+                                        oldVersion,
+                                        newVersion,
+                                        transaction
+                                    ) =>
+                                        this._runUpgrade(
+                                            db,
+                                            oldVersion,
+                                            newVersion,
+                                            transaction
+                                        ),
+                                    blocked: (oldV, newV) =>
+                                        blockedReject(
+                                            new Error(
+                                                'db_blocked:' +
+                                                    oldV +
+                                                    '->' +
+                                                    newV
+                                            )
+                                        ),
+                                }
+                            )
+                            try {
+                                return await Promise.race([
+                                    openPromise,
+                                    blockedPromise,
+                                    timeoutPromise,
+                                ])
+                            } catch (raceErr) {
+                                // 若逾時或被鎖定但 openPromise 事後才 resolve，主動關閉連線防洩漏與阻塞下次重試
+                                openPromise
+                                    .then(db => {
+                                        if (db && typeof db.close === 'function') {
+                                            db.close()
+                                        }
+                                    })
+                                    .catch(() => {})
+                                throw raceErr
+                            } finally {
+                                if (timeoutId !== null) clearTimeout(timeoutId)
+                            }
+                        },
+                    }
+                )
+                if (this.db?.lastMigrationResult?.reason === 'idb_open_failed') {
+                    // Fail-Closed：舊版 IDB 開啟逾時或被鎖定時不可建立空白預設帳本啟動，
+                    // 否則會呈現假空資料並於下次續傳時覆寫使用者剛輸入的新紀錄
+                    throw new Error('idb_migration_open_failed')
+                }
+                this.storageBackend = 'sqlite'
+                // 全新 Android 安裝時補建預設帳本 id=1（對齊 IndexedDB _runUpgrade v8），
+                // 避免首個自建帳本搶走 id=1 導致無法刪除且 logChange 查無帳本 1 UUID
+                const existingDefaultLedger = await this.db.get('ledgers', 1)
+                if (!existingDefaultLedger) {
+                    const defaultUuid =
+                        typeof crypto !== 'undefined' && crypto.randomUUID
+                            ? crypto.randomUUID()
+                            : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(
+                                  /[xy]/g,
+                                  c => {
+                                      const r = (Math.random() * 16) | 0
+                                      const v = c === 'x' ? r : (r & 0x3) | 0x8
+                                      return v.toString(16)
+                                  }
+                              )
+                    await this.db.put('ledgers', {
+                        id: 1,
+                        uuid: defaultUuid,
+                        name: '預設帳本',
+                        icon: 'fa-solid fa-book',
+                        color: '#334A52',
+                        type: 'personal',
+                        createdAt: Date.now(),
+                    })
+                }
+                // 若 WebView 曾清除 localStorage，SQLite 已於開啟時還原關鍵鍵值，重新同步記憶體狀態
+                this._syncDeviceId =
+                    localStorage.getItem('sync_device_id') ||
+                    this._syncDeviceId ||
+                    'unknown'
+                this.activeLedgerId = parseInt(
+                    localStorage.getItem('activeLedgerId') ||
+                        String(this.activeLedgerId || 1),
+                    10
+                )
+
+                await this.migrateFromLocalStorage()
+                if (
+                    !this.db?.objectStoreNames ||
+                    typeof this.db.objectStoreNames.contains !== 'function' ||
+                    this.db.objectStoreNames.contains('settings')
+                ) {
+                    this.saveSetting({
+                        key: 'activeLedgerId',
+                        value: this.activeLedgerId,
+                    }).catch(() => {})
+                }
+                return
+            }
+
             if (openDB && typeof openDB === 'function') {
+                this.storageBackend = 'indexeddb'
                 // ── 階段一：無版本偵測（讀 DB 實際版本，不觸發 upgrade）──
                 // 修正直接 openDB(name, this.dbVersion) 的三個歷史風險：
                 // (1) DB 已被升到更高版本時（例如舊版熱升級把 DB 推到 v16），
@@ -1934,10 +2122,20 @@ class DataService {
             const files = []
             try {
                 if (!this.useLocalStorage) {
+                    // 先於交易內純粹收集檔案列，避免在游標迴圈中 await FileReader 導致交易自動提交而漏匯第 2 筆起之檔案
+                    const rawFiles = []
                     const tx = this.db.transaction('files', 'readonly')
                     let cursor = await tx.store.openCursor()
                     while (cursor) {
-                        const fileData = cursor.value
+                        rawFiles.push({
+                            id: cursor.key,
+                            fileData: cursor.value,
+                        })
+                        cursor = await cursor.continue()
+                    }
+                    await tx.done
+
+                    for (const { id, fileData } of rawFiles) {
                         let dataUrl = ''
                         try {
                             dataUrl = await new Promise((resolve, reject) => {
@@ -1951,17 +2149,15 @@ class DataService {
                                 'Failed to convert file to data URL:',
                                 e
                             )
-                            cursor = await cursor.continue()
                             continue
                         }
                         files.push({
-                            id: cursor.key,
+                            id,
                             name: fileData.name,
                             type: fileData.type,
                             dataUrl: dataUrl,
                             createdAt: fileData.createdAt,
                         })
-                        cursor = await cursor.continue()
                     }
                 }
             } catch (e) {
@@ -2935,7 +3131,12 @@ class DataService {
                     const oldRecordIdToNewIdMap = new Map()
 
                     let recordsSource = []
-                    if (data.version && data.version.startsWith('2.')) {
+                    if (
+                        (data.version != null &&
+                            String(data.version).startsWith('2.')) ||
+                        (Number(data.version) === 2 &&
+                            Array.isArray(data.records))
+                    ) {
                         recordsSource = data.records || []
                     } else {
                         recordsSource = this.convertOldDataFormat(data)
@@ -5636,7 +5837,7 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 unbilledRepayment += r.amount
             }
         }
-        const unbilledTotal = Math.max(0, unbilledExpense - unbilledRepayment)
+        const rawUnbilledTotal = Math.max(0, unbilledExpense - unbilledRepayment)
 
         // 取得帳單
         const statements = await this.getCreditStatements({
@@ -5684,14 +5885,86 @@ unbilledStartDate = new Date(lastStatementEndDate)
             nextDueDate = statements[0].dueDate
         }
 
-        // 計算整體歷史欠款與可用額度 (欠款至少應包含所有待繳出帳帳單與未出帳即時消費，#BAL-DRY 走單一真相源)
+        // 計算整體歷史欠款與可用額度 (#BAL-DRY 走單一真相源)
+        // 區分「前期帳單扣繳（其對應歷史消費可能未記帳）」與「提前繳納未出帳卡費」：
+        // 前期標記期別扣繳超出已記帳前期欠款的部分不應抵銷本期未出帳消費，
+        // 但未標記前期（或提前繳納當期）的還款應正常扣減 unbilledTotal / totalDebt 並釋放額度。
+        const unbilledRecordSet = new Set(unbilledRecords)
+        const periodTagRe = /(?:^|[^0-9])(\d{4}-\d{2})\s*期(?!\d)/
+        let priorPeriodTaggedPayments = 0
+        let priorNonPaymentNetExpense = 0
+        for (const r of validRecords) {
+            if (unbilledRecordSet.has(r)) continue
+            const amt =
+                typeof r.amount === 'number' && Number.isFinite(r.amount)
+                    ? r.amount
+                    : 0
+            if (isCardFeePaymentRecord(r)) {
+                const desc =
+                    typeof r.description === 'string' ? r.description : ''
+                const match = desc.match(periodTagRe)
+                if (match && match[1] < unbilledPeriodName) {
+                    priorPeriodTaggedPayments += amt
+                }
+                continue
+            }
+            if (
+                r.category === 'debt_repayment' ||
+                r.category === 'transfer' ||
+                r.category === 'balance_adjustment' ||
+                r.description?.startsWith('[卡費扣繳]') ||
+                r.description?.startsWith('[卡費扣繳平帳]') ||
+                r.description?.startsWith('[自動扣款]')
+            ) {
+                continue
+            }
+            if (r.type === 'income') {
+                priorNonPaymentNetExpense -= amt
+            } else {
+                priorNonPaymentNetExpense += amt
+            }
+        }
+        const initialBalance =
+            typeof account.balance === 'number' &&
+            Number.isFinite(account.balance)
+                ? account.balance
+                : 0
+        const recordedPriorDebt = Math.max(
+            0,
+            Math.max(0, -initialBalance) + priorNonPaymentNetExpense
+        )
+        const phantomPriorSurplus = Math.max(
+            0,
+            priorPeriodTaggedPayments - recordedPriorDebt
+        )
+        const remainingRecordedPriorDebt = Math.max(
+            0,
+            recordedPriorDebt - priorPeriodTaggedPayments
+        )
+        const unrecordedBilledDebt = Math.max(
+            0,
+            billedDueTotal - remainingRecordedPriorDebt
+        )
         const balance = computeNetCashflowBalance(
             account.balance,
             allRecords,
             payableDebtIds
         )
-        const netCashDebt = Math.max(0, -balance)
-        const totalDebt = Math.max(billedDueTotal + unbilledTotal, netCashDebt)
+        const effectiveNetCashDebt = Math.max(
+            0,
+            -(balance - phantomPriorSurplus)
+        )
+        const unbilledTotal = Math.max(
+            0,
+            Math.min(
+                rawUnbilledTotal,
+                effectiveNetCashDebt + unrecordedBilledDebt - billedDueTotal
+            )
+        )
+        const totalDebt = Math.max(
+            billedDueTotal + unbilledTotal,
+            effectiveNetCashDebt
+        )
         const availableCredit = Math.max(0, creditLimit - totalDebt)
 
         return {

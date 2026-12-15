@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto Backup 規則（API 23–30）：僅備份 checkpoint 後的單一 SQLite .db 與附件目錄，排除易毀損的 -wal/-shm -->
+<full-backup-content>
+    <include domain="database" path="EasyAccountingDB.db" />
+    <include domain="file" path="jijun_files/" />
+    <include domain="sharedpref" path="WidgetData.xml" />
+</full-backup-content>

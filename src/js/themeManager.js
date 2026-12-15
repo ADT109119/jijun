@@ -3,6 +3,27 @@ import { debounce } from './utils.js'
 // 內建深色主題 ID（不可刪除、自動更新）
 export const DARK_THEME_ID = 'com.walkingfish.theme.dark'
 
+// 離線首次啟動內建深色色票備援（對齊 public/themes/dark.json，確保未抓取 JSON 時仍有完整 --theme-* 變數）
+const BUILTIN_DARK_THEME_FALLBACK = {
+    id: DARK_THEME_ID,
+    name: '深色模式 (Dark Mode)',
+    description: '保護眼睛的深色主題，減少螢幕刺眼光線。',
+    version: '1.0',
+    colors: {
+        'wabi-bg': '#0f172a',
+        'wabi-primary': '#f8fafc',
+        'wabi-expense': '#f87171',
+        'wabi-income': '#34d399',
+        'wabi-accent': '#3b82f6',
+        'wabi-text-primary': '#f8fafc',
+        'wabi-text-secondary': '#cbd5e1',
+        'wabi-surface': '#1e293b',
+        'wabi-border': '#334155',
+        'wabi-keypad': '#334155',
+    },
+    icons: {},
+}
+
 // 主題模式常數
 export const THEME_MODES = {
     SYSTEM: 'system',
@@ -81,6 +102,55 @@ export class ThemeManager {
         }
     }
 
+    // 從本地資源/快取載入內建深色主題（themes/dark.json）
+    async _fetchBundledDarkTheme() {
+        if (typeof fetch !== 'function') return null
+        try {
+            const controller =
+                typeof AbortController !== 'undefined'
+                    ? new AbortController()
+                    : null
+            const timeoutId = controller
+                ? setTimeout(() => controller.abort(), 5000)
+                : null
+            try {
+                const response = await fetch(
+                    'themes/dark.json',
+                    controller ? { signal: controller.signal } : undefined
+                )
+                if (response && response.ok) {
+                    const latestDark = await response.json()
+                    this.darkThemeCache = latestDark
+                    if (this.dataService && this.dataService.installTheme) {
+                        await this.dataService.installTheme(latestDark) // installTheme 有 upsert 語意
+                    }
+                    return latestDark
+                }
+            } finally {
+                if (timeoutId !== null) clearTimeout(timeoutId)
+            }
+        } catch (e) {
+            if (e && e.name === 'AbortError') {
+                console.warn('Dark theme auto-update timed out')
+            } else {
+                console.warn('Failed to auto-update dark theme', e)
+            }
+        }
+        return null
+    }
+
+    _shouldSkipRemoteDarkFetch() {
+        const isOffline =
+            typeof navigator !== 'undefined' &&
+            typeof navigator.onLine === 'boolean' &&
+            navigator.onLine === false
+        const isNativeApp =
+            typeof window !== 'undefined' &&
+            Boolean(window.Capacitor?.isNativePlatform?.())
+        // M-03：Web PWA 離線時跳過遠端抓取（避免 5 秒超時阻塞啟動）；原生 App 本地資產不受離線影響
+        return isOffline && !isNativeApp
+    }
+
     // 取得內建深色主題物件
     async getDarkTheme() {
         if (this.darkThemeCache) return this.darkThemeCache
@@ -95,40 +165,19 @@ export class ThemeManager {
                 console.warn('Failed to load dark theme from dataService', e)
             }
         }
-        return null
+        if (!this._shouldSkipRemoteDarkFetch()) {
+            const bundled = await this._fetchBundledDarkTheme()
+            if (bundled) return bundled
+        }
+        return BUILTIN_DARK_THEME_FALLBACK
     }
 
     async init() {
-        // 總是重新抓取 dark.json，確保內建深色主題保持最新版本。
-        // (M-03 移植) 離線時跳過遠端更新（PWA 離線優先），並以 5 秒超時保護避免
-        // 慢網路/離線環境讓 init 被 hang 住而延遲主題應用。
-        const isOffline =
-            typeof navigator !== 'undefined' &&
-            typeof navigator.onLine === 'boolean' &&
-            navigator.onLine === false
-        if (!isOffline) {
-            try {
-                const controller = new AbortController()
-                const timeoutId = setTimeout(() => controller.abort(), 5000)
-                try {
-                    const response = await fetch('themes/dark.json', {
-                        signal: controller.signal,
-                    })
-                    if (response.ok) {
-                        const latestDark = await response.json()
-                        this.darkThemeCache = latestDark
-                        await this.dataService.installTheme(latestDark) // installTheme 有 upsert 語意
-                        console.log('Built-in Dark Mode theme updated.')
-                    }
-                } finally {
-                    clearTimeout(timeoutId)
-                }
-            } catch (e) {
-                if (e && e.name === 'AbortError') {
-                    console.warn('Dark theme auto-update timed out')
-                } else {
-                    console.warn('Failed to auto-update dark theme', e)
-                }
+        // 線上或原生 App 時更新內建深色主題（M-03：Web 離線時跳過遠端請求，改用內建深色備援）
+        if (!this._shouldSkipRemoteDarkFetch()) {
+            const latestDark = await this._fetchBundledDarkTheme()
+            if (latestDark) {
+                console.log('Built-in Dark Mode theme updated.')
             }
         }
 
@@ -157,6 +206,9 @@ export class ThemeManager {
             const darkTheme = await this.getDarkTheme()
             if (darkTheme) {
                 await this._applyThemeStyles(darkTheme)
+            } else if (typeof document !== 'undefined') {
+                document.documentElement.classList.add('dark')
+                this.updateMetaThemeColor('#0f172a')
             }
         } else if (this.themeMode === THEME_MODES.LIGHT) {
             await this._clearThemeStyles()
@@ -174,6 +226,9 @@ export class ThemeManager {
             const darkTheme = await this.getDarkTheme()
             if (darkTheme) {
                 await this._applyThemeStyles(darkTheme)
+            } else if (typeof document !== 'undefined') {
+                document.documentElement.classList.add('dark')
+                this.updateMetaThemeColor('#0f172a')
             }
         } else {
             await this._clearThemeStyles()
@@ -209,6 +264,9 @@ export class ThemeManager {
             const darkTheme = await this.getDarkTheme()
             if (darkTheme) {
                 await this._applyThemeStyles(darkTheme)
+            } else if (typeof document !== 'undefined') {
+                document.documentElement.classList.add('dark')
+                this.updateMetaThemeColor('#0f172a')
             }
         } else if (mode === THEME_MODES.CUSTOM && customThemeId) {
             await this.dataService.saveSetting({

@@ -59,6 +59,10 @@ export class Router {
                 }
             }
             this.currentPage = null
+            // 清理掛載於 document.body 的跨頁殘留彈窗（例如分類管理 Modal）
+            for (const modalId of ['manage-categories-modal', 'custom-category-modal']) {
+                document.getElementById(modalId)?.remove()
+            }
 
             const page = this.routes[pageName]
             if (page) {

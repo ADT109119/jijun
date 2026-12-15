@@ -699,14 +699,18 @@ describe('init (M-03 offline/timeout guard)', () => {
         globalThis.fetch = originalFetch
     })
 
-    it('skips remote fetch when offline', async () => {
+    it('skips remote fetch when offline and still applies built-in dark fallback variables', async () => {
         setOnline(false)
         const fetchMock = vi.fn()
         globalThis.fetch = fetchMock
+        await mockDS.saveSetting({ key: 'themeMode', value: THEME_MODES.DARK })
         await tm.init()
         expect(fetchMock).not.toHaveBeenCalled()
-        // 離線時仍應繼續讀取既有設定（不中斷 init 流程）
+        // 離線時仍應繼續讀取既有設定，且使用內嵌深色色票注入 --theme-bg 變數
         expect(mockDS.getSetting).toHaveBeenCalledWith('activeThemeId')
+        expect(document.documentElement.classList.contains('dark')).toBe(true)
+        const css = document.getElementById('dynamic-theme-styles').textContent
+        expect(css).toContain('--theme-bg: 15 23 42')
     })
 
     it('fetches and installs dark.json when online', async () => {

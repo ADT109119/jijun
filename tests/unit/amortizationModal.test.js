@@ -248,7 +248,30 @@ describe('showAmortizationModal', () => {
             document.querySelector('#amort-name').value = '測試分期'
             document.querySelector('#amort-total').value = '10000'
             document.querySelector('#amort-save-btn').click()
-            expect(showToast).toHaveBeenCalledWith('請輸入有效的期數', 'error')
+            expect(showToast).toHaveBeenCalledWith(
+                '期數必須為 1 到 600 之間的整數',
+                'error'
+            )
+        })
+
+        it('首付大於等於總金額或利率為負時顯示錯誤並中止', async () => {
+            const { showToast } = await import('../../src/js/utils.js')
+            showAmortizationModal(app)
+            document.querySelector('#amort-name').value = '測試分期'
+            document.querySelector('#amort-total').value = '10000'
+            document.querySelector('#amort-periods').value = '12'
+            document.querySelector('#amort-category').value = 'shopping'
+            document.querySelector('#amort-downpayment').value = '10000'
+            document.querySelector('#amort-save-btn').click()
+            expect(showToast).toHaveBeenCalledWith(
+                '首付金額必須小於總金額',
+                'error'
+            )
+
+            document.querySelector('#amort-downpayment').value = '0'
+            document.querySelector('#amort-interest').value = '-3'
+            document.querySelector('#amort-save-btn').click()
+            expect(showToast).toHaveBeenCalledWith('年利率不可為負數', 'error')
         })
 
         it('未選擇分類時顯示錯誤並中止', async () => {

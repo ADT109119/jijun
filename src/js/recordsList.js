@@ -14,6 +14,14 @@ import {
 } from './utils.js'
 import { createDateRangeModal } from './datePickerModal.js'
 
+function parseLocalDate(dateStr) {
+    if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        const [y, m, d] = dateStr.split('-').map(Number)
+        return new Date(y, m - 1, d)
+    }
+    return new Date(dateStr)
+}
+
 let isAppFirstLoaded = true
 
 export function resetAppFirstLoaded(val = true) {
@@ -554,7 +562,7 @@ export class RecordsListManager {
             this.filters.customEndDate = range.endDate
         }
 
-        const currentStart = new Date(this.filters.customStartDate)
+        const currentStart = parseLocalDate(this.filters.customStartDate)
 
         let newStart, newEnd
         if (this.filters.period === 'year') {
@@ -605,8 +613,8 @@ export class RecordsListManager {
             return
         }
 
-        const start = new Date(startStr)
-        const end = new Date(endStr)
+        const start = parseLocalDate(startStr)
+        const end = parseLocalDate(endStr)
         const today = new Date()
         const startY = start.getFullYear()
         const startM = start.getMonth() + 1
@@ -891,7 +899,7 @@ export class RecordsListManager {
         }, {})
 
         listContainer.innerHTML = Object.keys(groupedByDate)
-            .sort((a, b) => new Date(b) - new Date(a))
+            .sort((a, b) => parseLocalDate(b) - parseLocalDate(a))
             .map(date => {
                 const recordsOnDate = groupedByDate[date]
 

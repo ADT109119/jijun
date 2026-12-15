@@ -1024,3 +1024,64 @@ describe('#BAL-DRY — computeNetCashflowBalance 與統計頁帳戶餘額一致�
     })
 })
 
+describe('StatisticsManager — 快速切頁防護與熱力圖併發安全', () => {
+    it('loadStatisticsData 等待期間呼叫 destroy() 不崩潰也不建立洩漏 Chart', async () => {
+        const { sm, container, dataService } = createTestHarness()
+        let resolveStats
+        dataService.getStatistics.mockImplementation(
+            () =>
+                new Promise(resolve => {
+                    resolveStats = resolve
+                })
+        )
+
+        const loadPromise = sm.loadStatisticsData()
+        // 模擬快速切頁：destroy + 清空 DOM
+        sm.destroy()
+        container.innerHTML = ''
+
+        resolveStats({
+            totalIncome: 500,
+            totalExpense: 200,
+            expenseByCategory: { food: 200 },
+            incomeByCategory: { salary: 500 },
+            dailyTotals: { '2026-12-01': { income: 500, expense: 200 } },
+            records: [],
+        })
+
+        await expect(loadPromise).resolves.toBeUndefined()
+        expect(Object.keys(sm.charts)).toHaveLength(0)
+    })
+
+    it('連續併發呼叫 renderAnnualHeatmap 不會重複疊加兩倍格子', async () => {
+        const { sm, container, dataService } = createTestHarness()
+        let resolveFirst
+        let callIdx = 0
+        dataService.getRecords.mockImplementation(() => {
+            callIdx += 1
+            if (callIdx === 1) {
+                return new Promise(resolve => {
+                    resolveFirst = resolve
+                })
+            }
+            return Promise.resolve([
+                { id: 1, type: 'expense', category: 'food', amount: 300, date: '2026-06-01' },
+            ])
+        })
+        dataService.getDebts = vi.fn().mockResolvedValue([])
+
+        const p1 = sm.renderAnnualHeatmap({ startDate: '2026-06-01', endDate: '2026-06-30' })
+        const p2 = sm.renderAnnualHeatmap({ startDate: '2026-06-01', endDate: '2026-06-30' })
+        await p2
+        resolveFirst([
+            { id: 2, type: 'expense', category: 'food', amount: 100, date: '2026-01-01' },
+        ])
+        await p1
+
+        const heatmap = container.querySelector('#stats-heatmap-container')
+        // 2026 年非閏年 365 天，補齊 7 列網格為 365 + (7 - 365 % 7) = 371 格，絕非 742 格
+        expect(heatmap.children.length).toBe(371)
+        sm.destroy()
+    })
+})
+

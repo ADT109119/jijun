@@ -72,6 +72,18 @@ export class AccountsPage {
     }
 
     async setupAccountsPageListeners() {
+        document
+            .getElementById('add-account-btn')
+            ?.addEventListener('click', () => {
+                this.showAccountModal()
+            })
+
+        document
+            .getElementById('transfer-btn')
+            ?.addEventListener('click', () => {
+                this.showTransferModal()
+            })
+
         await this.app.dataService.deduplicateAccounts()
 
         // 每次載入帳戶管理時，自動檢查並產生到期帳單與執行自動扣繳平帳
@@ -268,17 +280,7 @@ export class AccountsPage {
             creditDebtSection.classList.add('hidden')
         }
 
-        document
-            .getElementById('add-account-btn')
-            .addEventListener('click', () => {
-                this.showAccountModal()
-            })
 
-        document
-            .getElementById('transfer-btn')
-            .addEventListener('click', () => {
-                this.showTransferModal()
-            })
 
         container
             .querySelectorAll('.credit-detail-btn, .credit-card-card-click')

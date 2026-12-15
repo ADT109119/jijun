@@ -20,6 +20,10 @@ import { Chart, registerables } from 'chart.js'
 Chart.register(...registerables)
 
 // 表單預設值（TWD 語意，與 formatCurrency 一致）
+const RETIREMENT_PARAMS_STORAGE_KEY = 'jijun_retirement_params'
+const DEFAULT_START_BALANCE = 1000000
+const DEFAULT_MONTHLY_NET = 15000
+const DEFAULT_MONTHLY_WITHDRAWAL = 0
 const DEFAULT_YEARS = 30
 const DEFAULT_RETURN_PCT = 4 // 年化報酬率 4%
 const DEFAULT_VOLATILITY_PCT = 10 // 波動度 10%
@@ -36,11 +40,93 @@ export class RetirementPage {
         this.historicalDataset = DEFAULT_HISTORICAL_DATASET_ID
     }
 
+    _loadSavedParams() {
+        try {
+            if (typeof localStorage === 'undefined') return {}
+            const raw = localStorage.getItem(RETIREMENT_PARAMS_STORAGE_KEY)
+            if (!raw) return {}
+            const parsed = JSON.parse(raw)
+            return parsed && typeof parsed === 'object' ? parsed : {}
+        } catch {
+            return {}
+        }
+    }
+
+    _saveCurrentParams() {
+        try {
+            if (typeof localStorage === 'undefined') return
+            const readVal = id => {
+                const el = this.app.appContainer?.querySelector(id)
+                return el ? el.value : undefined
+            }
+            const payload = {
+                returnModel: this.returnModel,
+                historicalDataset: this.historicalDataset,
+                startBalance: readVal('#ret-start-balance'),
+                monthlyNet: readVal('#ret-monthly-net'),
+                monthlyWithdrawal: readVal('#ret-withdrawal'),
+                years: readVal('#ret-years'),
+                returnPct: readVal('#ret-return'),
+                volatilityPct: readVal('#ret-volatility'),
+                blockSize: readVal('#ret-block-size'),
+                simCount: readVal('#ret-sim-count'),
+                seed: readVal('#ret-seed'),
+            }
+            localStorage.setItem(
+                RETIREMENT_PARAMS_STORAGE_KEY,
+                JSON.stringify(payload)
+            )
+        } catch {
+            // Ignore storage quota or private-mode errors
+        }
+    }
+
+    _hideResults() {
+        const resultsEl = this.app.appContainer?.querySelector(
+            '#retirement-results'
+        )
+        if (resultsEl) {
+            resultsEl.classList.add('hidden')
+        }
+    }
+
     async render() {
         // Destroy old chart before re-rendering to prevent memory leaks
         this.destroy()
-        this.returnModel = 'normal'
-        this.historicalDataset = DEFAULT_HISTORICAL_DATASET_ID
+        const saved = this._loadSavedParams()
+        this.returnModel =
+            saved.returnModel === 'historical' ? 'historical' : 'normal'
+        this.historicalDataset =
+            saved.historicalDataset &&
+            HISTORICAL_DATASET_LIST.some(
+                ds => ds.id === saved.historicalDataset
+            )
+                ? saved.historicalDataset
+                : DEFAULT_HISTORICAL_DATASET_ID
+
+        const pickVal = (savedVal, fallback) =>
+            savedVal !== undefined && savedVal !== null && savedVal !== ''
+                ? escapeHTML(String(savedVal))
+                : escapeHTML(String(fallback))
+
+        const initStartBalance = pickVal(
+            saved.startBalance,
+            DEFAULT_START_BALANCE
+        )
+        const initMonthlyNet = pickVal(saved.monthlyNet, DEFAULT_MONTHLY_NET)
+        const initWithdrawal = pickVal(
+            saved.monthlyWithdrawal,
+            DEFAULT_MONTHLY_WITHDRAWAL
+        )
+        const initYears = pickVal(saved.years, DEFAULT_YEARS)
+        const initReturnPct = pickVal(saved.returnPct, DEFAULT_RETURN_PCT)
+        const initVolatilityPct = pickVal(
+            saved.volatilityPct,
+            DEFAULT_VOLATILITY_PCT
+        )
+        const initBlockSize = pickVal(saved.blockSize, DEFAULT_BLOCK_SIZE)
+        const initSimCount = pickVal(saved.simCount, DEFAULT_SIM_COUNT)
+        const initSeed = pickVal(saved.seed, DEFAULT_SEED)
 
         const datasetOptions = HISTORICAL_DATASET_LIST.map(ds => {
             const selected =
@@ -93,33 +179,33 @@ export class RetirementPage {
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label for="ret-start-balance" class="text-xs text-wabi-text-secondary">起始資產</label>
-                                <input type="number" id="ret-start-balance" min="0" step="10000" value="1000000"
+                                <input type="number" id="ret-start-balance" min="0" step="10000" value="${initStartBalance}"
                                     class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                             </div>
                             <div>
                                 <label for="ret-monthly-net" class="text-xs text-wabi-text-secondary">每月淨儲蓄</label>
-                                <input type="number" id="ret-monthly-net" step="1000" value="15000"
+                                <input type="number" id="ret-monthly-net" step="1000" value="${initMonthlyNet}"
                                     class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                             </div>
                             <div>
                                 <label for="ret-withdrawal" class="text-xs text-wabi-text-secondary">每月提領（退休後）</label>
-                                <input type="number" id="ret-withdrawal" min="0" step="1000" value="0"
+                                <input type="number" id="ret-withdrawal" min="0" step="1000" value="${initWithdrawal}"
                                     class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                             </div>
                             <div>
                                 <label for="ret-years" class="text-xs text-wabi-text-secondary">推估年數（1-80）</label>
-                                <input type="number" id="ret-years" min="1" max="80" step="1" value="${DEFAULT_YEARS}"
+                                <input type="number" id="ret-years" min="1" max="80" step="1" value="${initYears}"
                                     class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                             </div>
                             <div id="ret-normal-fields" class="col-span-2 grid grid-cols-2 gap-3">
                                 <div>
                                     <label for="ret-return" class="text-xs text-wabi-text-secondary">年化報酬率 %（-90~100）</label>
-                                    <input type="number" id="ret-return" min="-90" max="100" step="0.5" value="${DEFAULT_RETURN_PCT}"
+                                    <input type="number" id="ret-return" min="-90" max="100" step="0.5" value="${initReturnPct}"
                                         class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                                 </div>
                                 <div>
                                     <label for="ret-volatility" class="text-xs text-wabi-text-secondary">波動度 %（0-200）</label>
-                                    <input type="number" id="ret-volatility" min="0" max="200" step="1" value="${DEFAULT_VOLATILITY_PCT}"
+                                    <input type="number" id="ret-volatility" min="0" max="200" step="1" value="${initVolatilityPct}"
                                         class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                                 </div>
                             </div>
@@ -133,7 +219,7 @@ export class RetirementPage {
                                 </div>
                                 <div>
                                     <label for="ret-block-size" class="text-xs text-wabi-text-secondary">連續區塊長度（年，${HISTORICAL_RETURN_META.minBlockSize}-${HISTORICAL_RETURN_META.maxBlockSize}，預設 ${DEFAULT_BLOCK_SIZE}）</label>
-                                    <input type="number" id="ret-block-size" min="${HISTORICAL_RETURN_META.minBlockSize}" max="${HISTORICAL_RETURN_META.maxBlockSize}" step="1" value="${DEFAULT_BLOCK_SIZE}"
+                                    <input type="number" id="ret-block-size" min="${HISTORICAL_RETURN_META.minBlockSize}" max="${HISTORICAL_RETURN_META.maxBlockSize}" step="1" value="${initBlockSize}"
                                         class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                                     <p class="text-[11px] text-wabi-text-secondary mt-1">每次抽取連續 N 年真實歷史報酬拼接重演，保留市場多頭／熊市群聚與報酬自相關。</p>
                                 </div>
@@ -141,12 +227,12 @@ export class RetirementPage {
                             </div>
                             <div>
                                 <label for="ret-sim-count" class="text-xs text-wabi-text-secondary">模擬次數（50-10000）</label>
-                                <input type="number" id="ret-sim-count" min="50" max="10000" step="100" value="${DEFAULT_SIM_COUNT}"
+                                <input type="number" id="ret-sim-count" min="50" max="10000" step="100" value="${initSimCount}"
                                     class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                             </div>
                             <div>
                                 <label for="ret-seed" class="text-xs text-wabi-text-secondary">亂數種子（重現用）</label>
-                                <input type="number" id="ret-seed" step="1" value="${DEFAULT_SEED}"
+                                <input type="number" id="ret-seed" step="1" value="${initSeed}"
                                     class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-bg text-wabi-text-primary text-sm">
                             </div>
                         </div>
@@ -170,6 +256,7 @@ export class RetirementPage {
             </div>
         `
 
+        this.setReturnModel(this.returnModel, { persist: false })
         this._renderHistoricalInfo(this.historicalDataset)
         this.setupListeners()
     }
@@ -228,8 +315,27 @@ export class RetirementPage {
                 this.historicalDataset =
                     datasetSelect.value || DEFAULT_HISTORICAL_DATASET_ID
                 this._renderHistoricalInfo(this.historicalDataset)
+                this._saveCurrentParams()
             })
         }
+
+        const paramInputIds = [
+            '#ret-start-balance',
+            '#ret-monthly-net',
+            '#ret-withdrawal',
+            '#ret-years',
+            '#ret-return',
+            '#ret-volatility',
+            '#ret-block-size',
+            '#ret-sim-count',
+            '#ret-seed',
+        ]
+        paramInputIds.forEach(id => {
+            const el = this.app.appContainer.querySelector(id)
+            if (el) {
+                el.addEventListener('change', () => this._saveCurrentParams())
+            }
+        })
 
         const runBtn = this.app.appContainer.querySelector('#ret-run')
         if (runBtn) {
@@ -243,7 +349,7 @@ export class RetirementPage {
      * 切換報酬模型（'normal' | 'historical'），聯動顯示對應參數區塊與按鈕狀態。
      * @param {'normal'|'historical'} model
      */
-    setReturnModel(model) {
+    setReturnModel(model, { persist = true } = {}) {
         this.returnModel = model === 'historical' ? 'historical' : 'normal'
         const normalFields =
             this.app.appContainer.querySelector('#ret-normal-fields')
@@ -289,6 +395,9 @@ export class RetirementPage {
                 btn.classList.add('text-wabi-text-secondary', 'font-medium')
             }
         })
+        if (persist) {
+            this._saveCurrentParams()
+        }
     }
 
     /**
@@ -315,6 +424,7 @@ export class RetirementPage {
             setVal('#ret-start-balance', snapshot.netWorth)
         }
         setVal('#ret-monthly-net', snapshot.monthlyNet)
+        this._saveCurrentParams()
         showToast(
             `已預填：淨資產 ${formatCurrency(snapshot.netWorth)}、每月淨儲蓄 ${formatCurrency(snapshot.monthlyNet)}（近 ${snapshot.monthsSampled} 個月平均）`,
             'success',
@@ -390,7 +500,11 @@ export class RetirementPage {
     async runSimulation(runBtn) {
         if (runBtn.disabled) return
         const options = this._readForm()
-        if (!options) return
+        if (!options) {
+            this._hideResults()
+            return
+        }
+        this._saveCurrentParams()
 
         const originalText = runBtn.textContent.trim()
         runBtn.disabled = true
@@ -405,6 +519,7 @@ export class RetirementPage {
             this.renderResults(result)
         } catch (e) {
             console.error('[Retirement] simulate failed:', e)
+            this._hideResults()
             showToast(e?.message || '模擬失敗，請檢查參數', 'error', 4000)
         } finally {
             // 成功與失敗都要恢復按鈕（防「模擬中...」永久卡死）

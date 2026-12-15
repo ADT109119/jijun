@@ -525,7 +525,8 @@ describe('GuideManager', () => {
             const bubble = document.getElementById('guide-tour-bubble')
             expect(bubble).toBeTruthy()
             expect(bubble.querySelector('h4').textContent).toBe('導覽標題')
-            expect(bubble.style.left).toBe('50%')
+            expect(bubble.style.left).toMatch(/^\d+px$/)
+            expect(bubble.style.transform).toBe('')
             document.getElementById('guide-tour-bubble')?.remove()
         })
 

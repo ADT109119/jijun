@@ -33,7 +33,10 @@ export class ThemesPage {
         const activeThemeId = setting ? setting.value : null
         const currentMode =
             this.app.themeManager.themeMode || THEME_MODES.SYSTEM
-        const isDark = document.documentElement.classList.contains('dark')
+        const isSystemDark =
+            typeof this.app.themeManager?.isSystemDarkMode === 'function'
+                ? this.app.themeManager.isSystemDarkMode()
+                : document.documentElement.classList.contains('dark')
 
         // 自訂主題清單（排除已獨立呈現為深色模式的內建深色主題）
         const customThemes = allInstalledThemes.filter(
@@ -90,7 +93,7 @@ export class ThemesPage {
                             <div class="min-w-0">
                                 <div class="flex items-center gap-2">
                                     <h4 class="font-bold text-wabi-text-primary">跟隨系統</h4>
-                                    <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${isDark ? 'bg-indigo-500/10 text-indigo-400' : 'bg-amber-500/10 text-amber-600'}">目前：${isDark ? '深色' : '淺色'}</span>
+                                    <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${isSystemDark ? 'bg-indigo-500/10 text-indigo-400' : 'bg-amber-500/10 text-amber-600'}">目前：${isSystemDark ? '深色' : '淺色'}</span>
                                 </div>
                                 <p class="text-xs text-wabi-text-secondary mt-1 truncate">依據裝置系統設定，自動在淺色與深色模式間切換</p>
                             </div>

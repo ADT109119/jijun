@@ -4,7 +4,7 @@
  */
 
 import { ComparisonReport } from '../comparisonReport.js'
-import { formatCurrency, escapeHTML } from '../utils.js'
+import { formatCurrency, escapeHTML, showToast } from '../utils.js'
 import { Chart } from 'chart.js'
 
 export class ComparisonPage {
@@ -199,6 +199,14 @@ export class ComparisonPage {
             updateSelectedCount()
         }
 
+        const lastYearBtn = container.querySelector('#comp-lastyear-btn')
+        const syncLastYearBtnState = () => {
+            if (!lastYearBtn) return
+            const isYear = currentPeriodType === 'year'
+            lastYearBtn.classList.toggle('hidden', isYear)
+            lastYearBtn.disabled = isYear
+        }
+
         // Period type toggle
         periodTypeBtns.forEach(btn => {
             btn.addEventListener('click', () => {
@@ -228,6 +236,7 @@ export class ComparisonPage {
                         b.classList.add('text-wabi-text-secondary')
                     }
                 })
+                syncLastYearBtnState()
                 renderCheckboxes()
             })
         })
@@ -261,17 +270,22 @@ export class ComparisonPage {
             })
         })
 
-        // Last year comparison shortcut — merge current selection with last-year equivalents
-        container
-            .querySelector('#comp-lastyear-btn')
-            .addEventListener('click', () => {
+        // Last year comparison shortcut — merge current selection with available last-year equivalents
+        if (lastYearBtn) {
+            lastYearBtn.addEventListener('click', () => {
                 const selectedArr = Array.from(selectedPeriods).sort()
                 if (selectedArr.length < 1) {
                     return // No periods selected
                 }
                 if (currentPeriodType === 'month') {
-                    const lastYearPeriods =
-                        ComparisonReport.getLastYearPeriods(selectedArr)
+                    const availableMonths = new Set(months)
+                    const lastYearPeriods = ComparisonReport.getLastYearPeriods(
+                        selectedArr
+                    ).filter(p => availableMonths.has(p))
+                    if (lastYearPeriods.length === 0) {
+                        showToast('找不到對應的去年同月資料', 'info')
+                        return
+                    }
                     // Merge current + last-year, respecting the 4-period limit
                     const merged = new Set([...selectedArr, ...lastYearPeriods])
                     // If still exceeds 4, keep oldest periods
@@ -284,7 +298,9 @@ export class ComparisonPage {
                     renderCheckboxes()
                 }
             })
+        }
 
+        syncLastYearBtnState()
         renderCheckboxes()
 
         container
@@ -332,7 +348,7 @@ export class ComparisonPage {
         // Summary cards
         const summaryDiv = document.createElement('div')
         summaryDiv.id = 'comp-summary'
-        comp.renderSummaryCards(summaryDiv, data.periodData)
+        comp.renderSummaryCards(summaryDiv, data.periodData, data.typeFilter)
         resultsEl.innerHTML = ''
         resultsEl.appendChild(summaryDiv)
 
@@ -515,7 +531,7 @@ export class ComparisonPage {
                     tooltip: {
                         callbacks: {
                             label: ctx =>
-                                `${ctx.dataset.label}: $${formatCurrency(ctx.parsed.y, 0)}`,
+                                `${ctx.dataset.label}: ${formatCurrency(ctx.parsed.y, 0)}`,
                         },
                     },
                 },

@@ -502,6 +502,7 @@ export class AddPage {
         const noteInput = document.getElementById('add-note-input')
         const dateInput = document.getElementById('add-date-input')
         const dateDisplay = document.getElementById('add-date-display')
+        if (dateInput) dateInput.value = currentDate
         const keypadContainer = document.getElementById('keypad-container')
         const keypadGrid = document.getElementById('keypad-grid')
         const keypadToggleBtn = document.getElementById('keypad-toggle-btn')
@@ -2056,6 +2057,15 @@ export class AddPage {
             }
         }
 
+        const formatDisplayAmount = raw => {
+            const str = String(raw ?? '0')
+            if (str.includes('.')) {
+                const [intPart, decPart] = str.split('.')
+                return `${formatCurrency(intPart || '0')}.${decPart}`
+            }
+            return formatCurrency(str)
+        }
+        let isSavingRecord = false
         const handleKeypad = async key => {
             // 計算機運算符處理
             if (['+', '-', '×', '÷'].includes(key)) {
@@ -2123,17 +2133,35 @@ export class AddPage {
                     showToast('請選擇欠款聯絡人', 'error')
                     return
                 }
-                if (amount > 0 && selectedCategory) {
-                    if (installmentEnabled && !isEditMode) {
-                        await saveInstallmentPlan(amount)
-                    } else {
-                        await saveRegularRecord(amount)
+                if (amount >= 0.01 && selectedCategory) {
+                    if (!currentDate) {
+                        currentDate = formatDateToString(new Date())
+                        if (dateInput) dateInput.value = currentDate
+                        if (dateDisplay) {
+                            dateDisplay.textContent = formatDate(
+                                currentDate,
+                                'short'
+                            )
+                        }
                     }
+                    if (isSavingRecord) return
+                    isSavingRecord = true
+                    try {
+                        if (installmentEnabled && !isEditMode) {
+                            await saveInstallmentPlan(amount)
+                        } else {
+                            await saveRegularRecord(amount)
+                        }
+                    } finally {
+                        isSavingRecord = false
+                    }
+                } else if (amount > 0 && amount < 0.01) {
+                    showToast('金額不可小於 0.01', 'error')
                 } else {
                     showToast('請輸入金額並選擇分類', 'error')
                 }
             }
-            amountDisplay.textContent = formatCurrency(currentAmount)
+            amountDisplay.textContent = formatDisplayAmount(currentAmount)
         }
 
         if (isEditMode) {
@@ -2153,7 +2181,7 @@ export class AddPage {
                 currentType = recordToEdit.type
                 currentAmount = String(recordToEdit.amount)
                 selectedCategory = recordToEdit.category
-                currentDate = recordToEdit.date
+                currentDate = recordToEdit.date || formatDateToString(new Date())
                 noteInput.value = recordToEdit.description
                 if (advancedModeEnabled) {
                     selectedAccountId = recordToEdit.accountId
@@ -2260,7 +2288,7 @@ export class AddPage {
                             `
                                     : `
                                 <div class="text-sm text-wabi-text-secondary">
-                                    <p><strong class="text-wabi-text-primary">聯絡人：</strong>${contactName}</p>
+                                    <p><strong class="text-wabi-text-primary">聯絡人：</strong>${escapeHTML(contactName)}</p>
                                     <p><strong class="text-wabi-text-primary">類型：</strong>${isReceivable ? '別人欠我' : '我欠別人'}</p>
                                     <p><strong class="text-wabi-text-primary">原始金額：</strong>${formatCurrency(originalAmount)}</p>
                                 </div>
@@ -2504,6 +2532,10 @@ export class AddPage {
         amountDisplay.addEventListener('click', () => toggleKeypadGrid(true))
 
         dateInput.addEventListener('change', e => {
+            if (!e.target.value) {
+                e.target.value = currentDate
+                return
+            }
             currentDate = e.target.value
             dateDisplay.textContent = formatDate(currentDate, 'short')
             // 日期影響信用卡分期提示的首期扣款日（自 X 起每期扣）
@@ -2641,11 +2673,12 @@ export class AddPage {
                 getAmountDisplay: () => amountDisplay,
                 getNoteInput: () => noteInput,
                 getDateInput: () => document.getElementById('add-date-input'),
-                getDateDisplay: () => document.getElementById('date-display'),
+                getDateDisplay: () => document.getElementById('add-date-display'),
                 setSelectedCategory: (catId) => { selectedCategory = catId },
                 setSelectedAccount: (accId) => { selectedAccountId = accId },
                 setCurrentType: (type) => { currentType = type },
-                setCurrentAmount: (amt) => { currentAmount = amt }
+                setCurrentAmount: (amt) => { currentAmount = amt },
+                setCurrentDate: (date) => { currentDate = date }
             })
         }
 
@@ -2725,7 +2758,8 @@ export class AddPage {
         setSelectedCategory,
         setSelectedAccount,
         setCurrentType,
-        setCurrentAmount
+        setCurrentAmount,
+        setCurrentDate
     }) {
         const aiService = this.aiService || this.app.aiService
         const modal = document.createElement('div')
@@ -3036,7 +3070,15 @@ export class AddPage {
                     const dateDisplay = getDateDisplay()
                     if (dateInput) {
                         dateInput.value = parsed.date
-                        if (dateDisplay) dateDisplay.textContent = formatDate(parsed.date)
+                        dateInput.dispatchEvent(new Event('change'))
+                    } else {
+                        if (setCurrentDate) setCurrentDate(parsed.date)
+                        if (dateDisplay) {
+                            dateDisplay.textContent = formatDate(
+                                parsed.date,
+                                'short'
+                            )
+                        }
                     }
                 }
 

@@ -6,6 +6,7 @@ export class StatsPage {
     constructor(app) {
         this.app = app
         this.calendarInstance = null
+        this.statisticsManager = null
     }
 
     async render() {
@@ -59,11 +60,11 @@ export class StatsPage {
             }
         }
 
-        const statisticsManager = new StatisticsManager(
+        this.statisticsManager = new StatisticsManager(
             this.app.dataService,
             this.app.categoryManager
         )
-        statisticsManager.renderStatisticsPage(
+        this.statisticsManager.renderStatisticsPage(
             document.getElementById('stats-container')
         )
     }
@@ -72,6 +73,10 @@ export class StatsPage {
         if (this.calendarInstance && typeof this.calendarInstance.destroy === 'function') {
             this.calendarInstance.destroy()
             this.calendarInstance = null
+        }
+        if (this.statisticsManager && typeof this.statisticsManager.destroy === 'function') {
+            this.statisticsManager.destroy()
+            this.statisticsManager = null
         }
     }
 }

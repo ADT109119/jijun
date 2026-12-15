@@ -372,13 +372,13 @@ export function showAmortizationModal(
                 return
             }
             const total = parseFloat(totalInput.value)
-            const periods = parseInt(periodsInput.value)
+            const periods = Number(periodsInput.value)
             if (!total || total <= 0) {
                 showToast('請輸入有效的總金額', 'error')
                 return
             }
-            if (!periods || periods <= 0) {
-                showToast('請輸入有效的期數', 'error')
+            if (!Number.isInteger(periods) || periods < 1 || periods > 600) {
+                showToast('期數必須為 1 到 600 之間的整數', 'error')
                 return
             }
 
@@ -388,8 +388,24 @@ export function showAmortizationModal(
                 return
             }
 
-            const downPayment = parseFloat(downPaymentInput.value) || 0
-            const annualRate = parseFloat(interestInput.value) || 0
+            const rawDownPayment = downPaymentInput.value.trim()
+            const downPayment =
+                rawDownPayment === '' ? 0 : Number(rawDownPayment)
+            if (Number.isNaN(downPayment) || downPayment < 0) {
+                showToast('首付金額不可為負數', 'error')
+                return
+            }
+            if (downPayment >= total) {
+                showToast('首付金額必須小於總金額', 'error')
+                return
+            }
+
+            const rawRate = interestInput.value.trim()
+            const annualRate = rawRate === '' ? 0 : Number(rawRate)
+            if (Number.isNaN(annualRate) || annualRate < 0) {
+                showToast('年利率不可為負數', 'error')
+                return
+            }
             const principal = Math.max(0, total - downPayment)
             const frequency = modal.querySelector('#amort-frequency').value
             const decimalStrategy = modal.querySelector(

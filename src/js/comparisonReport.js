@@ -183,7 +183,7 @@ export class ComparisonReport {
             }
         }
 
-        /* Build a unified category set — only categories that appear in ≥2 periods */
+        /* Build a unified category set — include categories appearing in ≥1 period */
         const allCats = new Set()
         for (const pd of periodData) {
             for (const c of Object.keys(pd.categories)) {
@@ -201,7 +201,7 @@ export class ComparisonReport {
                 row[`period${i}Signed`] = val
                 if (Math.abs(val) > 0) visiblePeriods++
             }
-            if (visiblePeriods >= 2) {
+            if (visiblePeriods >= 1) {
                 categoryComparisons.push(row)
             }
         }
@@ -256,11 +256,19 @@ export class ComparisonReport {
      *   percentages[i] = category amount / total expense for period i (as 0-100)
      */
     static calculatePercentageBreakdown(periodData, categoryComparisons) {
-        // Group by category, using absolute values (expense)
-        const result = categoryComparisons.map(row => {
+        // Only include expense categories (categories with negative signed amounts)
+        const expenseRows = categoryComparisons.filter(row => {
+            if (row.type === 'income') return false
+            for (let i = 0; i < periodData.length; i++) {
+                if ((row[`period${i}Signed`] || 0) < 0) return true
+            }
+            return false
+        })
+        return expenseRows.map(row => {
             const percentages = []
             for (let i = 0; i < periodData.length; i++) {
-                const val = Math.abs(row[`period${i}Signed`] || 0)
+                const signed = row[`period${i}Signed`] || 0
+                const val = signed < 0 ? Math.abs(signed) : 0
                 const total = periodData[i].expense
                 percentages.push(total > 0 ? (val / total) * 100 : 0)
             }
@@ -269,7 +277,6 @@ export class ComparisonReport {
                 percentages,
             }
         })
-        return result
     }
 
     /**
@@ -433,7 +440,7 @@ export class ComparisonReport {
         lines.push('▓ 儲蓄率')
         lines.push('期間,收入,支出,結餘,儲蓄率,vs 前一期間')
         const rates = ComparisonReport.calculateSavingsRates(periodData)
-        const rateTrends = ComparisonReport.calculateTrends(rates.map(Math.abs))
+        const rateTrends = ComparisonReport.calculateTrends(rates)
         for (let i = 0; i < periodData.length; i++) {
             const net = periodData[i].income - periodData[i].expense
             const rate = rates[i]
@@ -454,7 +461,7 @@ export class ComparisonReport {
     /**
      * Render the summary cards for each period.
      */
-    renderSummaryCards(container, periodData) {
+    renderSummaryCards(container, periodData, typeFilter = 'all') {
         let html = '<div class="grid gap-4 mb-6">'
         for (const pd of periodData) {
             const net = pd.income - pd.expense
@@ -464,17 +471,34 @@ export class ComparisonReport {
                 currentIndex > 0 ? periodData[currentIndex - 1] : null
             let changeBadge = ''
             if (prevData) {
-                const prevNet = prevData.income - prevData.expense
-                if (prevNet !== 0) {
-                    const change = (
-                        ((net - prevNet) / Math.abs(prevNet)) *
-                        100
-                    ).toFixed(1)
-                    const sign = change >= 0 ? '+' : ''
-                    const cls =
-                        change >= 0 ? 'text-wabi-income' : 'text-wabi-expense'
-                    const arrow = change >= 0 ? '↑' : '↓'
-                    changeBadge = `<span class="text-xs ${cls} ml-2">${arrow} ${sign}${change}% vs 上一期間</span>`
+                if (typeFilter === 'expense') {
+                    const prevExp = prevData.expense
+                    if (prevExp !== 0) {
+                        const changeNum =
+                            ((pd.expense - prevExp) / Math.abs(prevExp)) * 100
+                        const change = changeNum.toFixed(1)
+                        const sign = changeNum >= 0 ? '+' : ''
+                        const cls =
+                            changeNum >= 0
+                                ? 'text-wabi-expense'
+                                : 'text-wabi-income'
+                        const arrow = changeNum >= 0 ? '↑' : '↓'
+                        changeBadge = `<span class="text-xs ${cls} ml-2">${arrow} ${sign}${change}% vs 上一期間</span>`
+                    }
+                } else {
+                    const prevNet = prevData.income - prevData.expense
+                    if (prevNet !== 0) {
+                        const changeNum =
+                            ((net - prevNet) / Math.abs(prevNet)) * 100
+                        const change = changeNum.toFixed(1)
+                        const sign = changeNum >= 0 ? '+' : ''
+                        const cls =
+                            changeNum >= 0
+                                ? 'text-wabi-income'
+                                : 'text-wabi-expense'
+                        const arrow = changeNum >= 0 ? '↑' : '↓'
+                        changeBadge = `<span class="text-xs ${cls} ml-2">${arrow} ${sign}${change}% vs 上一期間</span>`
+                    }
                 }
             }
             html += `
@@ -535,10 +559,33 @@ export class ComparisonReport {
             // Change percentage (last vs first)
             const first = row[`period0`] || 0
             const last = row[`period${periodLabels.length - 1}`] || 0
+            let signedSum = 0
+            for (let i = 0; i < periodLabels.length; i++) {
+                signedSum += row[`period${i}Signed`] || 0
+            }
+            const isIncomeRow =
+                signedSum > 0 ||
+                (signedSum === 0 &&
+                    !this.categoryManager.getCategoryById(
+                        'expense',
+                        row.category
+                    ) &&
+                    !!this.categoryManager.getCategoryById(
+                        'income',
+                        row.category
+                    ))
             if (first > 0) {
-                const pct = (((last - first) / first) * 100).toFixed(1)
-                const sign = pct >= 0 ? '+' : ''
-                html += `<td class="text-right py-2 px-1 ${pct >= 0 ? 'text-wabi-expense' : 'text-wabi-income'}">${sign}${pct}%</td>`
+                const pctNum = ((last - first) / first) * 100
+                const pct = pctNum.toFixed(1)
+                const sign = pctNum >= 0 ? '+' : ''
+                const colorClass = isIncomeRow
+                    ? pctNum >= 0
+                        ? 'text-wabi-income'
+                        : 'text-wabi-expense'
+                    : pctNum >= 0
+                      ? 'text-wabi-expense'
+                      : 'text-wabi-income'
+                html += `<td class="text-right py-2 px-1 ${colorClass}">${sign}${pct}%</td>`
             } else {
                 html += `<td class="text-right py-2 px-1 text-wabi-text-secondary">—</td>`
             }
@@ -556,7 +603,7 @@ export class ComparisonReport {
      */
     renderSavingsRates(container, periodData, periodLabels) {
         const rates = ComparisonReport.calculateSavingsRates(periodData)
-        const trends = ComparisonReport.calculateTrends(rates.map(Math.abs))
+        const trends = ComparisonReport.calculateTrends(rates)
 
         let html = '<div class="grid gap-3 mb-4">'
         for (let i = 0; i < periodData.length; i++) {
