@@ -56,7 +56,7 @@ src/css/
 android/                 # Capacitor Android 原生專案
 ├── app/src/main/
 │   └── AndroidManifest.xml  # 含 AdMob App ID
-└── variables.gradle     # SDK 版本設定 (minSdk=23, targetSdk=35)
+└── variables.gradle     # SDK 版本設定 (minSdk=24, targetSdk=35)
 
 capacitor.config.json    # Capacitor 配置 (appId, webDir, androidScheme)
 index.html               # 入口 HTML (零首屏第三方 CDN，Google SDK/QRCode/Chart.js 按需載入)
@@ -100,7 +100,7 @@ index.html               # 入口 HTML (零首屏第三方 CDN，Google SDK/QRCo
     - **設計決策**：addPage 啟用分期時，只建立計畫不建立全額記帳紀錄；每期紀錄由 `processAmortizations()` 自動生成
 - **週期性交易 & 攤提/分期 為獨立功能**，不綁定多帳戶模式開關；帳戶選擇器僅在多帳戶模式啟用時顯示
 - **rewardService.js（雙平台）**: 模組載入時偵測 `Capacitor.isNativePlatform()`：
-    - **原生** → 動態 import `@capacitor-community/admob`，使用 AdMob SDK 的 Banner 和 Rewarded Video
+    - **原生** → 動態 import `@capacitor-community/admob`，使用 AdMob SDK 的 Native Ad（`NativeAdFeed`，嵌於設定頁底部）和 Rewarded Video
     - **Web** → 保留 AdSense 橫幅 + GPT 獎勵廣告 + 內建推廣廣告備案
     - 24 小時無廣告狀態存於 `localStorage`
 - **主題系統與深淺色模式 (themeManager.js)**:

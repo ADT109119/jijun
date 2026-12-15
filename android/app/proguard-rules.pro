@@ -9,9 +9,10 @@
 -keep class com.getcapacitor.** { *; }
 -keep interface com.getcapacitor.** { *; }
 
-# AdMob
+# AdMob & WebView Native UI Engine (Native Ads)
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.google.android.gms.common.** { *; }
+-keep class io.github.webview_native_ui.** { *; }
 
 # Widget & Native Plugins
 -keep class com.walkingfish.easyaccounting.** { *; }

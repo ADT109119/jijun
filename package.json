@@ -29,7 +29,7 @@
         "vitest": "^4.1.12"
     },
     "dependencies": {
-        "@capacitor-community/admob": "^8.0.0",
+        "@capacitor-community/admob": "^8.5.1",
         "@capacitor/android": "^8.5.1",
         "@capacitor/app": "^8.1.1",
         "@capacitor/cli": "^8.6.2",
@@ -60,7 +60,7 @@
         "adsenseClientId": "ca-pub-1250445032458691",
         "adsenseAdSlot": "3474478906",
         "gptRewardedAdUnitPath": "/23341410483/jijun",
-        "admobBannerId": "ca-app-pub-3940256099942544/6300978111",
+        "admobNativeId": "ca-app-pub-3940256099942544/2247696110",
         "admobRewardedId": "ca-app-pub-3940256099942544/5224354917",
         "webStoreUrl": "https://jijun.the-walking-fish.com"
     }

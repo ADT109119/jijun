@@ -179,7 +179,7 @@ npm run build
     "adsenseClientId": "ca-pub-你的AdSense編號",
     "adsenseAdSlot": "你的廣告單位",
     "gptRewardedAdUnitPath": "/你的GPT路徑/jijun",
-    "admobBannerId": "你的AdMobBannerID",
+    "admobNativeId": "你的AdMobNativeID",
     "admobRewardedId": "你的AdMobRewardedID",
     "webStoreUrl": "https://你的網站"
 }

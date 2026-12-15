@@ -66,9 +66,12 @@ function makeApp(overrides = {}) {
         setThemeMode: vi.fn(async () => {}),
     }
     const rewardService = {
+        isNative: overrides.isNative ?? false,
         isAdsEnabled: vi.fn(() => false),
         showRewardedAd: vi.fn(async () => true),
         renderBannerAd: vi.fn(async () => {}),
+        refreshSettingsNativeAdTheme: vi.fn(async () => {}),
+        destroySettingsNativeAd: vi.fn(async () => {}),
     }
     const guideManager = {
         resetAllGuides: vi.fn(),
@@ -923,5 +926,38 @@ describe('SettingsPage - 帳務功能 toggles 與偏好入口', () => {
         window.location.hash = ''
         document.getElementById('preferences-btn').click()
         expect(window.location.hash).toBe('#preferences')
+    })
+
+    it('原生環境下 themechange 同步刷新設定頁底部原生廣告配色，Web 環境不重複呼叫', async () => {
+        const nativeCtx = makeApp({ isNative: true })
+        nativeCtx.rewardService.isAdsEnabled.mockReturnValue(true)
+        const nativePage = new SettingsPage(nativeCtx.app)
+        await nativePage.render()
+        await flush()
+
+        window.dispatchEvent(new CustomEvent('themechange'))
+        await flush()
+        expect(
+            nativeCtx.rewardService.refreshSettingsNativeAdTheme
+        ).toHaveBeenCalledWith(document.getElementById('settings-banner-ad'))
+
+        nativePage.destroy()
+        expect(
+            nativeCtx.rewardService.destroySettingsNativeAd
+        ).toHaveBeenCalledTimes(1)
+
+        // Web 環境切換主題不應呼叫 refreshSettingsNativeAdTheme
+        const webCtx = makeApp({ isNative: false })
+        webCtx.rewardService.isAdsEnabled.mockReturnValue(true)
+        const webPage = new SettingsPage(webCtx.app)
+        await webPage.render()
+        await flush()
+
+        window.dispatchEvent(new CustomEvent('themechange'))
+        await flush()
+        expect(
+            webCtx.rewardService.refreshSettingsNativeAdTheme
+        ).not.toHaveBeenCalled()
+        webPage.destroy()
     })
 })

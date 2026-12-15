@@ -133,7 +133,7 @@ const defines = {
     __AD_GPT_REWARDED_PATH__: JSON.stringify(
         adConfig.gptRewardedAdUnitPath ?? ''
     ),
-    __AD_ADMOB_BANNER_ID__: JSON.stringify(adConfig.admobBannerId ?? ''),
+    __AD_ADMOB_NATIVE_ID__: JSON.stringify(adConfig.admobNativeId ?? ''),
     __AD_ADMOB_REWARDED_ID__: JSON.stringify(
         adConfig.admobRewardedId ?? ''
     ),

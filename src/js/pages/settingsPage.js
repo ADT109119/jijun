@@ -612,6 +612,14 @@ export class SettingsPage {
         }
         this._themeChangeListener = () => {
             updateThemeModeUI()
+            // 切換深淺色或自訂主題時同步刷新設定頁底部原生廣告配色（配色未變或無廣告時內部略過）
+            const adEl = document.getElementById('settings-banner-ad')
+            if (adEl && this.app.rewardService?.isNative) {
+                const refresh =
+                    this.app.rewardService.refreshSettingsNativeAdTheme ||
+                    this.app.rewardService.renderBannerAd
+                refresh?.call(this.app.rewardService, adEl)?.catch?.(() => {})
+            }
         }
         window.addEventListener('themechange', this._themeChangeListener)
 
@@ -1498,5 +1506,7 @@ export class SettingsPage {
             window.removeEventListener('themechange', this._themeChangeListener)
             this._themeChangeListener = null
         }
+        // 離開設定頁時銷毀底部原生廣告，確保不殘留於其他頁面
+        this.app.rewardService?.destroySettingsNativeAd?.().catch?.(() => {})
     }
 }

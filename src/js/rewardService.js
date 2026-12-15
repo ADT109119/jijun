@@ -21,9 +21,10 @@ const ADSENSE_AD_SLOT =
 const REWARDED_AD_UNIT_PATH =
     typeof __AD_GPT_REWARDED_PATH__ !== 'undefined' ? __AD_GPT_REWARDED_PATH__ : ''
 
-// AdMob 原生廣告設定值（同上，上架前在 package.json 修改）
-const ADMOB_BANNER_ID =
-    typeof __AD_ADMOB_BANNER_ID__ !== 'undefined' ? __AD_ADMOB_BANNER_ID__ : ''
+// AdMob 原生廣告設定值（同上，上架前在 package.json 修改；
+// isTesting 為 true 時原生 SDK 固定使用 Google 官方測試單元 ID，不會送出此 adId）
+const ADMOB_NATIVE_ID =
+    typeof __AD_ADMOB_NATIVE_ID__ !== 'undefined' ? __AD_ADMOB_NATIVE_ID__ : ''
 const ADMOB_REWARDED_ID =
     typeof __AD_ADMOB_REWARDED_ID__ !== 'undefined' ? __AD_ADMOB_REWARDED_ID__ : ''
 const AD_IS_TESTING = typeof __AD_IS_TESTING__ !== 'undefined' ? __AD_IS_TESTING__ : true
@@ -234,6 +235,65 @@ function parseTimestamp(value) {
     return Number.isFinite(parsed) ? parsed : NaN
 }
 
+/** 解析 #RRGGBB 為 [r, g, b]（0–255）；無效則回傳 null */
+function parseHexRgb(hex) {
+    if (typeof hex !== 'string') return null
+    const m = /^#?([0-9a-fA-F]{6})$/.exec(hex.trim())
+    if (!m) return null
+    const n = parseInt(m[1], 16)
+    return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff]
+}
+
+/** 計算 WCAG 2.1 相對亮度（0–1） */
+function relativeLuminance([r, g, b]) {
+    const toLinear = v => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    }
+    return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
+}
+
+/** 計算兩色之間的 WCAG 對比度（1–21） */
+function contrastRatio(hexA, hexB) {
+    const rgbA = parseHexRgb(hexA)
+    const rgbB = parseHexRgb(hexB)
+    if (!rgbA || !rgbB) return 1
+    const l1 = relativeLuminance(rgbA)
+    const l2 = relativeLuminance(rgbB)
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+}
+
+/**
+ * 挑選與按鈕背景色對比度達 WCAG AA (>= 4.5) 的文字顏色：
+ * 優先沿用主題 --theme-surface（對齊全站 bg-wabi-primary text-wabi-surface 慣例），
+ * 若自訂主題對比不足則回退為深色 #0f172a 或純白 #ffffff 中對比度較高者。
+ */
+function pickReadableTextColor(bgHex, preferredHex) {
+    if (preferredHex && contrastRatio(bgHex, preferredHex) >= 4.5) {
+        return preferredHex
+    }
+    const darkText = '#0f172a'
+    const lightText = '#ffffff'
+    return contrastRatio(bgHex, darkText) >= contrastRatio(bgHex, lightText)
+        ? darkText
+        : lightText
+}
+
+// 非全螢幕阻擋 Modal 的常駐 body 子元素 ID
+const NON_MODAL_BODY_IDS = new Set([
+    'app-container',
+    'bottom-nav',
+    'toast',
+    'offline-banner',
+])
+const NON_VISUAL_TAGS = new Set([
+    'SCRIPT',
+    'STYLE',
+    'LINK',
+    'NOSCRIPT',
+    'TEMPLATE',
+])
+
 // ── RewardService 類別 ──────────────────────────────────
 
 export class RewardService {
@@ -250,6 +310,15 @@ export class RewardService {
         this._admobInitialized = false
         this._admobModule = null // 延遲載入的 AdMob 模組
         this._admobListeners = [] // 原生事件監聽 handle，供清理
+        this._settingsNativeFeed = null // 設定頁底部原生廣告 feed
+        this._settingsNativePendingCreate = null // 進行中的 NativeAdFeed.create() 任務
+        this._settingsNativeDestroyPromise = null // 序列化銷毀鏈，確保原生層釋放完成後才重建
+        this._settingsNativeStyleKey = null // 最近一次套用的 NativeAdStyle 簽章
+        this._settingsNativeListeners = [] // 原生廣告 feed 事件監聽
+        this._settingsModalObserver = null // 監聽全螢幕 Modal / 導覽氣泡與離線橫幅
+        this._settingsLayoutObserver = null // 監聽設定頁高度變動並 invalidateLayout
+        this._settingsAdPaused = false
+        this._settingsAdRenderSeq = 0 // 防止非同步切頁／重入競態
 
         // 原生環境：初始化 AdMob SDK（build 時關閉廣告則不初始化）
         if (this.isNative && AD_ENABLED) {
@@ -266,19 +335,26 @@ export class RewardService {
 
     async _initAdMob() {
         if (!this.isNative) return
-        try {
-            // 動態 import，避免 Web 環境載入原生模組
-            const { AdMob } = await import('@capacitor-community/admob')
-            this._admobModule = AdMob
+        if (this._admobInitialized) return
+        if (this._admobInitPromise) return this._admobInitPromise
+        this._admobInitPromise = (async () => {
+            try {
+                // 動態 import，避免 Web 環境載入原生模組
+                const { AdMob } = await import('@capacitor-community/admob')
+                this._admobModule = AdMob
 
-            await AdMob.initialize()
+                await AdMob.initialize()
 
-            this._admobInitialized = true
-            console.log('AdMob SDK 初始化成功')
-        } catch (e) {
-            console.error('AdMob SDK 初始化失敗:', e)
-            this._admobInitialized = false
-        }
+                this._admobInitialized = true
+                console.log('AdMob SDK 初始化成功')
+            } catch (e) {
+                console.error('AdMob SDK 初始化失敗:', e)
+                this._admobInitialized = false
+            } finally {
+                this._admobInitPromise = null
+            }
+        })()
+        return this._admobInitPromise
     }
 
     // ── 7 天無廣告狀態 ────────────────────────────
@@ -330,7 +406,14 @@ export class RewardService {
             const until = Date.now() + AD_FREE_DURATION_MS
             localStorage.setItem(AD_FREE_KEY, until.toString())
 
-            if (!this.isNative && typeof window !== 'undefined') {
+            if (this.isNative) {
+                // 獲獎後立即銷毀設定頁原生廣告與任何殘留 Banner，不仰賴頁面重繪
+                this.destroySettingsNativeAd().catch(() => {})
+                this._admobModule?.removeBanner?.().catch?.(() => {})
+                if (typeof document !== 'undefined' && document.body) {
+                    document.body.style.paddingTop = ''
+                }
+            } else if (typeof window !== 'undefined') {
                 // 若為 Web 版，為了徹底清除已載入的 AdSense 自動廣告腳本且符合 Google 政策，
                 // 於 2 秒後重新載入頁面，讓下一次載入時完全不渲染廣告代碼。
                 setTimeout(() => {
@@ -343,12 +426,238 @@ export class RewardService {
     }
 
     // ══════════════════════════════════════════════════
-    //  橫幅廣告
+    //  設定頁底部廣告（原生 Native Ad / Web AdSense）
     // ══════════════════════════════════════════════════
 
+    /** 將 CSS 變數中的 "R G B" 轉為 #RRGGBB 供 AdMob NativeAdStyle 使用 */
+    _cssRgbVarToHex(varName, fallbackHex) {
+        try {
+            const raw = getComputedStyle(document.documentElement)
+                .getPropertyValue(varName)
+                .trim()
+            const parts = raw.split(/[\s,]+/).map(Number)
+            if (
+                parts.length >= 3 &&
+                parts.slice(0, 3).every(n => Number.isFinite(n))
+            ) {
+                const hex = parts
+                    .slice(0, 3)
+                    .map(n =>
+                        Math.max(0, Math.min(255, Math.round(n)))
+                            .toString(16)
+                            .padStart(2, '0')
+                    )
+                    .join('')
+                return `#${hex}`
+            }
+        } catch (_) {
+            /* 忽略樣式讀取失敗 */
+        }
+        return fallbackHex
+    }
+
+    /** 依目前主題（淺色 / 深色 / 自訂主題）產生 NativeAdStyle */
+    _getNativeAdStyle() {
+        const surfaceHex = this._cssRgbVarToHex('--theme-surface', '#ffffff')
+        const ctaBgHex = this._cssRgbVarToHex('--theme-primary', '#334a52')
+        return {
+            backgroundColor: surfaceHex,
+            borderColor: this._cssRgbVarToHex('--theme-border', '#e2e8f0'),
+            borderWidth: 1,
+            cornerRadius: 12,
+            headlineColor: this._cssRgbVarToHex(
+                '--theme-text-primary',
+                '#2d3748'
+            ),
+            headlineFontSize: 15,
+            bodyColor: this._cssRgbVarToHex(
+                '--theme-text-secondary',
+                '#718096'
+            ),
+            bodyFontSize: 12,
+            callToActionBackgroundColor: ctaBgHex,
+            callToActionTextColor: pickReadableTextColor(ctaBgHex, surfaceHex),
+            callToActionFontSize: 13,
+        }
+    }
+
+    /** 計算設定頁可視區域（排除上方 sticky 標題列／離線橫幅與底部／側邊導覽列，含行動版凸出 + 按鈕） */
+    _getSettingsVisibleArea() {
+        const header = document.querySelector('.page.active .sticky.top-0')
+        let top = header
+            ? Math.max(0, header.getBoundingClientRect().bottom)
+            : 0
+        const offlineBanner = document.getElementById('offline-banner')
+        if (offlineBanner) {
+            const bannerRect = offlineBanner.getBoundingClientRect()
+            if (bannerRect.height > 0) {
+                top = Math.max(top, bannerRect.bottom)
+            }
+        }
+        const nav = document.getElementById('bottom-nav')
+        let left = 0
+        let bottom = window.innerHeight
+        if (nav) {
+            const navRect = nav.getBoundingClientRect()
+            if (
+                navRect.width > navRect.height &&
+                navRect.top > window.innerHeight / 2
+            ) {
+                // 行動版底部導覽列（並納入向上凸出導覽列頂緣的中央 + 圓形按鈕）
+                bottom = Math.min(window.innerHeight, navRect.top)
+                const addBtn =
+                    nav.querySelector('#nav-add-icon')?.parentElement ||
+                    nav.querySelector('[data-page="add"] > div')
+                if (addBtn) {
+                    const addRect = addBtn.getBoundingClientRect()
+                    if (addRect.height > 0 && addRect.top > 0) {
+                        bottom = Math.min(bottom, Math.max(0, addRect.top - 4))
+                    }
+                }
+            } else if (navRect.height > navRect.width && navRect.left <= 1) {
+                // 桌面版左側導覽列
+                left = Math.max(0, navRect.right)
+            }
+        }
+        return {
+            x: left,
+            y: top,
+            width: Math.max(0, window.innerWidth - left),
+            height: Math.max(0, bottom - top),
+        }
+    }
+
+    /** 檢查目前畫面上是否有全螢幕 Web Modal 或導覽氣泡覆蓋（若有則需 pause 原生廣告） */
+    _hasBlockingWebModal() {
+        const children = Array.from(document.body.children)
+        return children.some(el => {
+            if (!el || el.nodeType !== 1) return false
+            if (NON_VISUAL_TAGS.has(el.tagName)) return false
+            if (NON_MODAL_BODY_IDS.has(el.id)) return false
+            if (
+                el.hidden ||
+                el.classList?.contains('hidden') ||
+                el.style?.display === 'none'
+            ) {
+                return false
+            }
+            if (
+                el.id === 'guide-tour-bubble' ||
+                el.id === 'access-gate-overlay'
+            ) {
+                return true
+            }
+            const role = el.getAttribute('role')
+            const isDialog =
+                role === 'dialog' ||
+                role === 'alertdialog' ||
+                el.getAttribute('aria-modal') === 'true' ||
+                (el.classList?.contains('fixed') &&
+                    el.classList?.contains('inset-0')) ||
+                (el.style?.position === 'fixed' &&
+                    (el.style?.inset === '0px' || el.style?.inset === '0'))
+            return isDialog
+        })
+    }
+
+    /** 通知原生廣告重新量測座標（例如展開／收合設定區塊或離線橫幅切換時） */
+    invalidateSettingsNativeAdLayout() {
+        if (this._settingsNativeFeed) {
+            this._settingsNativeFeed.invalidateLayout().catch(() => {})
+        }
+    }
+
+    /** 主題切換時僅在原生廣告配色實際變動時才重建，避免重複請求或無廣告期間誤觸發 */
+    async refreshSettingsNativeAdTheme(container) {
+        if (
+            !this.isNative ||
+            !AD_ENABLED ||
+            !container ||
+            !container.isConnected ||
+            this.isAdFree()
+        ) {
+            return
+        }
+        if (
+            !this._settingsNativeFeed &&
+            !this._settingsNativePendingCreate
+        ) {
+            return
+        }
+        const nextStyleKey = JSON.stringify(this._getNativeAdStyle())
+        if (nextStyleKey === this._settingsNativeStyleKey) {
+            return
+        }
+        await this.renderBannerAd(container)
+    }
+
+    /** 內部清理：序列化等待既有建立／銷毀完成並釋放原生資源（不遞增 renderSeq） */
+    async _teardownSettingsNativeAd() {
+        this._settingsAdPaused = false
+        this._settingsNativeStyleKey = null
+
+        if (this._settingsModalObserver) {
+            this._settingsModalObserver.disconnect()
+            this._settingsModalObserver = null
+        }
+        if (this._settingsLayoutObserver) {
+            this._settingsLayoutObserver.disconnect()
+            this._settingsLayoutObserver = null
+        }
+
+        const prevDestroy = this._settingsNativeDestroyPromise
+        const destroyTask = (async () => {
+            if (prevDestroy) {
+                await prevDestroy.catch(() => {})
+            }
+
+            // 等待進行中的 NativeAdFeed.create() 察覺 seq 過期並完成自我銷毀，
+            // 防止外掛全域 feeds Map 殘留同一個 feedId 導致下一次 create() 拋錯。
+            const pendingCreate = this._settingsNativePendingCreate
+            if (pendingCreate) {
+                await pendingCreate.catch(() => {})
+            }
+
+            const listeners = this._settingsNativeListeners
+            this._settingsNativeListeners = []
+            for (const handle of listeners) {
+                try {
+                    await handle?.remove?.()
+                } catch (_) {
+                    /* 忽略清理錯誤 */
+                }
+            }
+
+            const feed = this._settingsNativeFeed
+            this._settingsNativeFeed = null
+            if (feed) {
+                try {
+                    await feed.destroy()
+                } catch (_) {
+                    /* 忽略銷毀錯誤 */
+                }
+            }
+        })()
+
+        this._settingsNativeDestroyPromise = destroyTask
+        try {
+            await destroyTask
+        } finally {
+            if (this._settingsNativeDestroyPromise === destroyTask) {
+                this._settingsNativeDestroyPromise = null
+            }
+        }
+    }
+
+    /** 徹底銷毀設定頁底部原生廣告與所有監聽器（離開設定頁或啟用無廣告時呼叫） */
+    async destroySettingsNativeAd() {
+        this._settingsAdRenderSeq++
+        await this._teardownSettingsNativeAd()
+    }
+
     /**
-     * 在指定容器中渲染橫幅廣告
-     * 原生環境 → AdMob showBanner()（原生 overlay，不渲染 DOM）
+     * 在設定頁底部容器中渲染廣告
+     * 原生環境 → @capacitor-community/admob 8.5+ NativeAdFeed（嵌於設定頁底部區塊，隨捲動裁切）
      * Web 環境 → AdSense ins 元素
      * @param {HTMLElement} container - 廣告容器元素
      */
@@ -358,12 +667,14 @@ export class RewardService {
         // build 時關閉廣告（AD_FREE=1，純自架部署）：完全不載入廣告腳本
         if (!AD_ENABLED) return
 
-        // 若處於無廣告期間，顯示感謝訊息
+        // 若處於無廣告期間，顯示感謝訊息並釋放原生廣告
         if (this.isAdFree()) {
-            // 原生環境：移除 banner overlay 並恢復 body padding
-            if (this.isNative && this._admobModule) {
-                this._admobModule.removeBanner().catch(() => {})
-                document.body.style.paddingTop = ''
+            if (this.isNative) {
+                await this.destroySettingsNativeAd()
+                if (this._admobModule) {
+                    this._admobModule.removeBanner?.().catch(() => {})
+                    document.body.style.paddingTop = ''
+                }
             }
             const remaining = this.formatRemaining()
             container.innerHTML = `
@@ -375,40 +686,211 @@ export class RewardService {
             return
         }
 
-        // ── 原生平臺：使用 AdMob Banner ──
+        // ── 原生平臺：使用 AdMob Native Ads 嵌於設定頁底部區塊 ──
         if (this.isNative) {
+            const renderSeq = ++this._settingsAdRenderSeq
+            await this._teardownSettingsNativeAd()
+            if (
+                renderSeq !== this._settingsAdRenderSeq ||
+                !container.isConnected
+            ) {
+                return
+            }
+
             if (!this._admobInitialized) {
                 await this._initAdMob()
             }
+            // 若在初始化期間使用者已切離設定頁或有更新的渲染請求，直接中止
+            if (
+                renderSeq !== this._settingsAdRenderSeq ||
+                !container.isConnected
+            ) {
+                return
+            }
+
             if (this._admobModule) {
+                // 確保舊版頂部 Banner 不會殘留
+                this._admobModule.removeBanner?.().catch(() => {})
+                document.body.style.paddingTop = ''
+
+                // 正式環境若未設定 Native Ad ID，靜默隱藏容器不報錯
+                if (!AD_IS_TESTING && !ADMOB_NATIVE_ID) {
+                    container.innerHTML = ''
+                    return
+                }
+
                 try {
-                    const { BannerAdSize, BannerAdPosition } = await import(
+                    const admobPkg = await import(
                         '@capacitor-community/admob'
                     )
-                    const AdMob = this._admobModule
+                    const {
+                        NativeAdFeed,
+                        NativeAdPluginEvents,
+                        NativeAdTemplate,
+                    } = admobPkg
 
-                    // 監聽 banner 尺寸變化，動態調整 body padding
-                    this._bannerSizeListener?.remove?.().catch?.(() => {})
-                    this._bannerSizeListener = await AdMob.addListener(
-                        'bannerAdSizeChanged',
-                        size => {
-                            document.body.style.paddingTop = `${size.height}px`
+                    if (
+                        typeof NativeAdFeed?.create !== 'function' ||
+                        renderSeq !== this._settingsAdRenderSeq ||
+                        !container.isConnected
+                    ) {
+                        if (
+                            renderSeq === this._settingsAdRenderSeq &&
+                            container.isConnected
+                        ) {
+                            container.innerHTML = ''
                         }
-                    )
+                        return
+                    }
 
-                    await AdMob.showBanner({
-                        adId: ADMOB_BANNER_ID,
-                        adSize: BannerAdSize.ADAPTIVE_BANNER,
-                        position: BannerAdPosition.TOP_CENTER,
+                    const feedId = 'settings-bottom'
+                    const slotKey = 'settings-footer-ad'
+                    const style = this._getNativeAdStyle()
+                    const styleKey = JSON.stringify(style)
+                    const feedOptions = {
+                        feedId,
                         isTesting: AD_IS_TESTING,
-                    })
+                        template: NativeAdTemplate?.Small ?? 'small',
+                        style,
+                        visibleArea: () => this._getSettingsVisibleArea(),
+                    }
+                    if (!AD_IS_TESTING && ADMOB_NATIVE_ID) {
+                        feedOptions.adId = ADMOB_NATIVE_ID
+                    }
 
-                    // container 不再需要佔位元素
-                    container.innerHTML = ''
+                    // 序列化建立任務並登記於 _settingsNativePendingCreate，
+                    // 確保併發重入或切頁銷毀時先等待前一個 feed 釋放完成再重建。
+                    this._settingsNativeStyleKey = styleKey
+                    const createTask = (async () => {
+                        const created = await NativeAdFeed.create(feedOptions)
+                        if (
+                            renderSeq !== this._settingsAdRenderSeq ||
+                            !container.isConnected
+                        ) {
+                            await created.destroy().catch(() => {})
+                            return null
+                        }
+                        return created
+                    })()
+                    this._settingsNativePendingCreate = createTask
+
+                    let feed
+                    try {
+                        feed = await createTask
+                    } finally {
+                        if (this._settingsNativePendingCreate === createTask) {
+                            this._settingsNativePendingCreate = null
+                        }
+                    }
+
+                    if (!feed) {
+                        return
+                    }
+
+                    this._settingsNativeFeed = feed
+
+                    // 載入失敗（離線 / 無庫存 / Small 模板收到影片素材）時收合容器並徹底釋放資源
+                    if (
+                        typeof feed.addListener === 'function' &&
+                        NativeAdPluginEvents?.FailedToLoad
+                    ) {
+                        const failHandle = await feed.addListener(
+                            NativeAdPluginEvents.FailedToLoad,
+                            () => {
+                                if (container.isConnected) {
+                                    container.innerHTML = ''
+                                }
+                                if (this._settingsNativeFeed === feed) {
+                                    this.destroySettingsNativeAd().catch(
+                                        () => {}
+                                    )
+                                }
+                            }
+                        )
+                        if (
+                            renderSeq !== this._settingsAdRenderSeq ||
+                            !container.isConnected
+                        ) {
+                            await failHandle?.remove?.().catch?.(() => {})
+                            return
+                        }
+                        this._settingsNativeListeners.push(failHandle)
+                    }
+
+                    // 掛載 Custom Element 佔位槽（Small 模板最小高度 120px）
+                    container.innerHTML = `
+                        <capacitor-admob-native
+                            feed-id="${feedId}"
+                            slot-key="${slotKey}"
+                            style="display:block;width:100%;height:120px;"
+                        ></capacitor-admob-native>
+                    `
+
+                    // 監聽全螢幕 Web Modal／導覽氣泡（開啟時 pause() 避免原生廣告浮在彈窗之上）
+                    // 以及離線提示橫幅切換（更新可視區域裁切）
+                    const syncModalPause = mutations => {
+                        if (!this._settingsNativeFeed) return
+                        const blocked = this._hasBlockingWebModal()
+                        if (blocked && !this._settingsAdPaused) {
+                            this._settingsAdPaused = true
+                            this._settingsNativeFeed.pause().catch(() => {})
+                        } else if (!blocked && this._settingsAdPaused) {
+                            this._settingsAdPaused = false
+                            try {
+                                this._settingsNativeFeed.resume()
+                            } catch (_) {
+                                /* 忽略已銷毀 feed 的 resume 例外 */
+                            }
+                        }
+                        if (Array.isArray(mutations)) {
+                            const offlineChanged = mutations.some(m => {
+                                if (m.type === 'attributes') return true
+                                const nodes = [
+                                    ...Array.from(m.addedNodes || []),
+                                    ...Array.from(m.removedNodes || []),
+                                ]
+                                return nodes.some(
+                                    n => n?.id === 'offline-banner'
+                                )
+                            })
+                            if (offlineChanged) {
+                                this.invalidateSettingsNativeAdLayout()
+                            }
+                        }
+                    }
+                    this._settingsModalObserver = new MutationObserver(
+                        syncModalPause
+                    )
+                    this._settingsModalObserver.observe(document.body, {
+                        childList: true,
+                        attributes: true,
+                        attributeFilter: ['class'],
+                    })
+                    syncModalPause()
+
+                    // 監聽設定頁內容高度變動（展開/收合功能開關時重新量測位置）
+                    const pageRoot = container.closest('.page')
+                    if (pageRoot && typeof ResizeObserver !== 'undefined') {
+                        let lastHeight = pageRoot.offsetHeight
+                        this._settingsLayoutObserver = new ResizeObserver(
+                            () => {
+                                const h = pageRoot.offsetHeight
+                                if (h !== lastHeight) {
+                                    lastHeight = h
+                                    this.invalidateSettingsNativeAdLayout()
+                                }
+                            }
+                        )
+                        this._settingsLayoutObserver.observe(pageRoot)
+                    }
                 } catch (e) {
-                    console.warn('AdMob Banner 顯示失敗:', e)
-                    document.body.style.paddingTop = ''
-                    container.innerHTML = ''
+                    console.warn('AdMob Native Ad 顯示失敗:', e)
+                    if (renderSeq === this._settingsAdRenderSeq) {
+                        await this._teardownSettingsNativeAd()
+                        if (container.isConnected) {
+                            container.innerHTML = ''
+                        }
+                    }
                 }
                 return
             }
@@ -486,6 +968,31 @@ export class RewardService {
 
         showToast('正在載入獎勵廣告...', 'info')
 
+        // 播放全螢幕獎勵廣告期間先暫停設定頁原生廣告
+        let pausedSettingsFeed = false
+        if (this._settingsNativeFeed && !this._settingsAdPaused) {
+            pausedSettingsFeed = true
+            this._settingsAdPaused = true
+            this._settingsNativeFeed.pause().catch(() => {})
+        }
+
+        const resumeSettingsFeedIfNeeded = () => {
+            if (
+                pausedSettingsFeed &&
+                this._settingsNativeFeed &&
+                this._settingsAdPaused &&
+                !this._hasBlockingWebModal()
+            ) {
+                pausedSettingsFeed = false
+                this._settingsAdPaused = false
+                try {
+                    this._settingsNativeFeed.resume()
+                } catch (_) {
+                    /* 忽略已銷毀 feed 的 resume 例外 */
+                }
+            }
+        }
+
         return new Promise(resolve => {
             const doWork = async () => {
                 let rewarded = false
@@ -506,8 +1013,14 @@ export class RewardService {
                     cleanup()
                     if (allowFallback && !rewarded) {
                         const internalGranted = await this._showInternalAd()
+                        if (!internalGranted) {
+                            resumeSettingsFeedIfNeeded()
+                        }
                         resolve(internalGranted)
                     } else {
+                        if (!rewarded) {
+                            resumeSettingsFeedIfNeeded()
+                        }
                         resolve(value)
                     }
                 }

@@ -104,7 +104,7 @@ android/                 # Capacitor Android 原生專案
 │       │   ├── shortcut_widget_info.xml # 快速捷徑小工具設定 XML
 │       │   └── calendar_widget_info.xml # 行事曆小工具設定 XML
 │       └── drawable/                   # 小工具樣式與分類圓形背景、向量圖標 XML (ic_cat_food.xml 等)
-└── variables.gradle     # SDK 版本設定 (minSdk=23, targetSdk=35)
+└── variables.gradle     # SDK 版本設定 (minSdk=24, targetSdk=35)
 
 public/                  # 靜態資源目錄
 ├── manifest.json        # PWA 設定檔 (包含唯一 id、主題顏色與應用資訊)

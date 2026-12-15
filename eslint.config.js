@@ -19,7 +19,7 @@ const browserProjectGlobals = {
     __ACCESS_CODE__: 'readonly',
     __AD_ADSENSE_AD_SLOT__: 'readonly',
     __AD_GPT_REWARDED_PATH__: 'readonly',
-    __AD_ADMOB_BANNER_ID__: 'readonly',
+    __AD_ADMOB_NATIVE_ID__: 'readonly',
     __AD_ADMOB_REWARDED_ID__: 'readonly',
     __AD_IS_TESTING__: 'readonly',
     __WEB_STORE_URL__: 'readonly',

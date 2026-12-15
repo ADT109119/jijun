@@ -164,7 +164,7 @@ For reverse proxy configurations (Caddy/Nginx), SSL/HTTPS setup, hot database ba
 ```
 ├── android/                 # Capacitor Android native project
 │   ├── app/src/main/        # Native AndroidManifest, Java bridge & AdMob
-│   └── variables.gradle     # SDK version definitions (minSdk=23, targetSdk=35)
+│   └── variables.gradle     # SDK version definitions (minSdk=24, targetSdk=35)
 ├── src/
 │   ├── js/
 │   │   ├── main.js          # App lifecycle hub, routing, amortizations runner
