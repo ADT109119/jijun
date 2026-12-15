@@ -1,7 +1,7 @@
 // ==================== QuickSelectManager 單元測試 ====================
 // 測試重點：記錄加載、儲存、新增/刪除、排序截斷、渲染邏輯
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // #QSM-ATTR：使用真實 utils.js（含真實 escapeHTML / getSafeIconClass / getSafeBgColorStyle）
 vi.mock('../../src/js/utils.js', async importOriginal => {
@@ -14,6 +14,12 @@ import { QuickSelectManager } from '../../src/js/quickSelectManager.js'
 describe('QuickSelectManager', () => {
     beforeEach(() => {
         localStorage.clear()
+    })
+
+    afterEach(() => {
+        vi.clearAllTimers()
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
     })
 
     // ==================== Constructor ====================
@@ -697,6 +703,7 @@ describe('QuickSelectManager', () => {
         })
 
         it('render 時按鈕綁定 contextmenu event 呼叫 showDeleteMenu', () => {
+            vi.useFakeTimers()
             const qsm = new QuickSelectManager()
             qsm.addRecord('expense', 'food', '午餐', null)
 
@@ -723,6 +730,13 @@ describe('QuickSelectManager', () => {
             expect(
                 document.getElementById('quick-select-context-menu')
             ).not.toBeNull()
+
+            // 推进 10ms 後點擊外部應關閉選單並移除監聽器
+            vi.advanceTimersByTime(10)
+            document.body.click()
+            expect(
+                document.getElementById('quick-select-context-menu')
+            ).toBeNull()
         })
 
         it('render 多個記錄時每個都有獨立的按鈕', () => {
@@ -863,6 +877,7 @@ describe('QuickSelectManager', () => {
         })
 
         it('#QSM-ATTR 含雙引號/單引號/尖括號/& 的膠囊可經右鍵選單精準比對並刪除', () => {
+            vi.useFakeTimers()
             const qsm = new QuickSelectManager()
             const trickyDesc = `A"B'C<D>E&F`
             qsm.addRecord('expense', 'food', trickyDesc, null)
@@ -883,6 +898,7 @@ describe('QuickSelectManager', () => {
             )
             expect(targetBtn).toBeDefined()
 
+            const addEventSpy = vi.spyOn(document, 'addEventListener')
             const evt = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
             targetBtn.dispatchEvent(evt)
 
@@ -892,6 +908,9 @@ describe('QuickSelectManager', () => {
 
             expect(qsm.records).toHaveLength(1)
             expect(qsm.records[0].description).toBe('保留項目')
+            // 10ms 內點擊刪除應取消延遲計時器，不應再註冊殘留的 document click 監聽器
+            vi.advanceTimersByTime(10)
+            expect(addEventSpy).not.toHaveBeenCalled()
         })
 
         it('#QSM-ATTR localStorage 被植入髒 type/categoryId/accountId 時仍全部跳脫不注入', () => {
@@ -965,6 +984,129 @@ describe('QuickSelectManager', () => {
             qsm.render(container, vi.fn(), mockCategoryManager, false)
             expect(container.classList.contains('hidden')).toBe(true)
             expect(container.innerHTML).toBe('')
+        })
+    })
+
+    // ==================== showDeleteMenu / closeDeleteMenu 計時器與環境安全 ====================
+
+    describe('showDeleteMenu / closeDeleteMenu 計時器與生命週期', () => {
+        const makeMockCategoryManager = () => ({
+            getCategoryById: vi.fn(() => ({
+                name: '餐飲',
+                icon: 'fa-solid fa-utensils',
+                color: '#FF5733',
+            })),
+        })
+
+        it('環境銷毀導致 document 為 undefined 時，延遲計時器回呼安全退出不拋錯', () => {
+            vi.useFakeTimers()
+            const qsm = new QuickSelectManager()
+            qsm.addRecord('expense', 'food', '午餐', null)
+
+            const container = document.createElement('div')
+            document.body.appendChild(container)
+            qsm.render(container, null, makeMockCategoryManager(), false)
+
+            const button = container.querySelector('.quick-select-capsule')
+            button.dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+            )
+            expect(
+                document.getElementById('quick-select-context-menu')
+            ).not.toBeNull()
+
+            // 模擬測試收尾時 jsdom 環境銷毀（global.document 變為 undefined）
+            vi.stubGlobal('document', undefined)
+            expect(() => vi.advanceTimersByTime(10)).not.toThrow()
+        })
+
+        it('選單在 10ms 前已被從 DOM 移除時，不應再向 document 註冊點擊監聽器', () => {
+            vi.useFakeTimers()
+            const qsm = new QuickSelectManager()
+            qsm.addRecord('expense', 'food', '午餐', null)
+
+            const container = document.createElement('div')
+            document.body.appendChild(container)
+            qsm.render(container, null, makeMockCategoryManager(), false)
+
+            const addEventSpy = vi.spyOn(document, 'addEventListener')
+            const button = container.querySelector('.quick-select-capsule')
+            button.dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+            )
+
+            // 模擬外部 DOM 清空（如測試 afterEach 的 document.body.innerHTML = ''）
+            document.body.innerHTML = ''
+
+            vi.advanceTimersByTime(10)
+            expect(addEventSpy).not.toHaveBeenCalled()
+        })
+
+        it('連續開啟刪除選單時會清除前一次的計時器與 document 監聽器', () => {
+            vi.useFakeTimers()
+            const qsm = new QuickSelectManager()
+            qsm.addRecord('expense', 'food', '午餐', null)
+            qsm.addRecord('expense', 'transport', '捷運', null)
+
+            const container = document.createElement('div')
+            document.body.appendChild(container)
+            qsm.render(container, null, makeMockCategoryManager(), false)
+
+            const buttons = container.querySelectorAll('.quick-select-capsule')
+            const addEventSpy = vi.spyOn(document, 'addEventListener')
+            const removeEventSpy = vi.spyOn(document, 'removeEventListener')
+
+            // 第一次右鍵並等到 listener 掛載
+            buttons[0].dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+            )
+            vi.advanceTimersByTime(10)
+            expect(addEventSpy).toHaveBeenCalledTimes(1)
+
+            // 第二次右鍵：應自動移除前一次的 listener 並重開新選單
+            buttons[1].dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+            )
+            expect(removeEventSpy).toHaveBeenCalledTimes(1)
+            expect(
+                document.querySelectorAll('#quick-select-context-menu')
+            ).toHaveLength(1)
+
+            // 手動呼叫 closeDeleteMenu 會清理計時器與選單
+            qsm.closeDeleteMenu()
+            expect(
+                document.getElementById('quick-select-context-menu')
+            ).toBeNull()
+            vi.advanceTimersByTime(10)
+            expect(addEventSpy).toHaveBeenCalledTimes(1)
+        })
+
+        it('長按計時器在按鈕已脫離 DOM 或環境無 document 時安全略過，mouseup 會清除計時器', () => {
+            vi.useFakeTimers()
+            const qsm = new QuickSelectManager()
+            qsm.addRecord('expense', 'food', '午餐', null)
+
+            const container = document.createElement('div')
+            document.body.appendChild(container)
+            qsm.render(container, null, makeMockCategoryManager(), false)
+
+            const button = container.querySelector('.quick-select-capsule')
+
+            // mouseup 取消長按
+            button.dispatchEvent(new MouseEvent('mousedown', { button: 0 }))
+            button.dispatchEvent(new MouseEvent('mouseup'))
+            vi.advanceTimersByTime(500)
+            expect(
+                document.getElementById('quick-select-context-menu')
+            ).toBeNull()
+
+            // 按鈕在 500ms 前被移除時不拋錯、不開啟選單
+            button.dispatchEvent(new MouseEvent('mousedown', { button: 0 }))
+            container.innerHTML = ''
+            expect(() => vi.advanceTimersByTime(500)).not.toThrow()
+            expect(
+                document.getElementById('quick-select-context-menu')
+            ).toBeNull()
         })
     })
 })

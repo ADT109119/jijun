@@ -53,6 +53,9 @@ function normalizeDescription(description) {
 export class QuickSelectManager {
     constructor() {
         this.records = this.loadRecords()
+        this._deleteMenuCloseTimer = null
+        this._deleteMenuCloseListener = null
+        this._pressTimers = new Set()
     }
 
     loadRecords() {
@@ -176,6 +179,45 @@ export class QuickSelectManager {
     }
 
     /**
+     * 清除尚未觸發的長按計時器，避免重繪或卸載後誤開選單
+     * @private
+     */
+    _clearPressTimers() {
+        for (const timer of this._pressTimers) {
+            clearTimeout(timer)
+        }
+        this._pressTimers.clear()
+    }
+
+    /**
+     * 關閉快速選擇刪除選單並清除待觸發的延遲計時器與 document 監聽器，
+     * 防止選單已移除或測試／執行環境銷毀後仍觸發殘留定時器或洩漏監聽器。
+     */
+    closeDeleteMenu() {
+        if (this._deleteMenuCloseTimer !== null) {
+            clearTimeout(this._deleteMenuCloseTimer)
+            this._deleteMenuCloseTimer = null
+        }
+        if (
+            this._deleteMenuCloseListener &&
+            typeof document !== 'undefined'
+        ) {
+            document.removeEventListener(
+                'click',
+                this._deleteMenuCloseListener
+            )
+        }
+        this._deleteMenuCloseListener = null
+
+        if (typeof document !== 'undefined') {
+            const existingMenu = document.getElementById(
+                'quick-select-context-menu'
+            )
+            if (existingMenu) existingMenu.remove()
+        }
+    }
+
+    /**
      * Renders the quick select capsules into a container.
      * @param {HTMLElement} container - The DOM element to render into.
      * @param {Function} onSelect - Callback function when a capsule is clicked. (type, categoryId, description, accountId) => {}
@@ -183,6 +225,7 @@ export class QuickSelectManager {
      * @param {boolean} advancedModeEnabled - Whether multi-account mode is on.
      */
     render(container, onSelect, categoryManager, advancedModeEnabled) {
+        this._clearPressTimers()
         const quickSelects = this.getQuickSelects()
 
         if (quickSelects.length === 0) {
@@ -268,10 +311,28 @@ export class QuickSelectManager {
             })
 
             // Long-press and context menu for deletion
-            let pressTimer
+            let pressTimer = null
+            const clearPressTimer = () => {
+                if (pressTimer !== null) {
+                    clearTimeout(pressTimer)
+                    this._pressTimers.delete(pressTimer)
+                    pressTimer = null
+                }
+            }
             button.addEventListener('mousedown', e => {
                 if (e.button === 2) return // Ignore right-clicks for timer
-                pressTimer = window.setTimeout(() => {
+                clearPressTimer()
+                const timerId = setTimeout(() => {
+                    this._pressTimers.delete(timerId)
+                    if (pressTimer === timerId) {
+                        pressTimer = null
+                    }
+                    if (
+                        typeof document === 'undefined' ||
+                        !button.isConnected
+                    ) {
+                        return
+                    }
                     this.showDeleteMenu(
                         button,
                         container,
@@ -280,11 +341,11 @@ export class QuickSelectManager {
                         advancedModeEnabled
                     )
                 }, 500) // 500ms for long press
+                pressTimer = timerId
+                this._pressTimers.add(timerId)
             })
-            button.addEventListener('mouseup', () => clearTimeout(pressTimer))
-            button.addEventListener('mouseleave', () =>
-                clearTimeout(pressTimer)
-            )
+            button.addEventListener('mouseup', clearPressTimer)
+            button.addEventListener('mouseleave', clearPressTimer)
             button.addEventListener('contextmenu', e => {
                 e.preventDefault()
                 this.showDeleteMenu(
@@ -305,11 +366,10 @@ export class QuickSelectManager {
         categoryManager,
         advancedModeEnabled
     ) {
-        // Remove any existing menus
-        const existingMenu = document.getElementById(
-            'quick-select-context-menu'
-        )
-        if (existingMenu) existingMenu.remove()
+        if (typeof document === 'undefined' || !document.body) return
+
+        // Remove any existing menus, pending timers, and document click listeners
+        this.closeDeleteMenu()
 
         const rect = button.getBoundingClientRect()
         const menu = document.createElement('div')
@@ -322,14 +382,14 @@ export class QuickSelectManager {
 
         document.body.appendChild(menu)
 
-        document
-            .getElementById('delete-quick-select-btn')
-            .addEventListener('click', e => {
+        menu.querySelector('#delete-quick-select-btn').addEventListener(
+            'click',
+            e => {
                 e.stopPropagation() // Prevent the document click listener from firing immediately
                 const { type, categoryId, description, accountId } =
                     button.dataset
                 this.deleteRecord(type, categoryId, description, accountId)
-                menu.remove()
+                this.closeDeleteMenu()
                 // Re-render the capsules
                 this.render(
                     container,
@@ -337,15 +397,29 @@ export class QuickSelectManager {
                     categoryManager,
                     advancedModeEnabled
                 )
-            })
+            }
+        )
 
         // Click outside to close
         const closeListener = e => {
-            if (!menu.contains(e.target)) {
-                menu.remove()
-                document.removeEventListener('click', closeListener)
+            if (!menu.isConnected || !menu.contains(e.target)) {
+                this.closeDeleteMenu()
             }
         }
-        setTimeout(() => document.addEventListener('click', closeListener), 10)
+        this._deleteMenuCloseListener = closeListener
+        this._deleteMenuCloseTimer = setTimeout(() => {
+            this._deleteMenuCloseTimer = null
+            if (
+                typeof document === 'undefined' ||
+                !menu.isConnected ||
+                this._deleteMenuCloseListener !== closeListener
+            ) {
+                if (this._deleteMenuCloseListener === closeListener) {
+                    this._deleteMenuCloseListener = null
+                }
+                return
+            }
+            document.addEventListener('click', closeListener)
+        }, 10)
     }
 }
