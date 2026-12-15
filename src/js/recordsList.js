@@ -1190,12 +1190,13 @@ export class RecordsListManager {
 
         return `
             <a ${isTransfer || isBalanceAdjustment ? '' : `href="#add?id=${record.id}"`} class="record-item flex items-center gap-3 bg-wabi-surface px-3 py-2.5 justify-between rounded-lg border border-wabi-border ${isTransfer || isBalanceAdjustment ? '' : 'hover:border-wabi-primary transition-colors'} ${shouldDim ? 'opacity-60' : ''}">
-            <div class="flex items-center gap-3 flex-1 min-w-0">
+            ${isTransfer || isBalanceAdjustment ? '<span class="compact-record-edit" aria-hidden="true"></span>' : '<span class="compact-record-edit" aria-hidden="true"><i class="fa-solid fa-pen"></i></span>'}
+            <div class="flex items-center gap-3 flex-1 min-w-0 compact-record-main">
                 <div class="flex items-center justify-center rounded-lg ${isTransfer ? 'bg-gray-400' : colorClass} text-white shrink-0 size-10" ${isTransfer ? '' : colorStyle}>
                     <i class="${isTransfer ? 'fa-solid fa-money-bill-transfer' : icon} text-xl"></i>
                 </div>
-                <div class="flex flex-col justify-center min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
+                <div class="flex flex-col justify-center min-w-0 compact-record-text">
+                    <div class="flex items-center gap-1.5 flex-wrap compact-record-category">
                         <p class="text-wabi-text-primary text-sm font-medium line-clamp-1">${escapeHTML(name)}</p>
                         ${hasAmortization ? '<i class="fa-solid fa-credit-card text-blue-500 text-xs cursor-pointer amort-link-icon" title="分期計畫"></i>' : ''}
                         ${hasDebt && showDebtStatus && debtBadge ? `
@@ -1206,10 +1207,10 @@ export class RecordsListManager {
                         ` : ''}
                         ${groupBadgeHtml}
                     </div>
-                    ${hasDescription && showDescription ? `<p class="text-wabi-text-secondary text-xs font-normal line-clamp-2 break-all mt-0.5">${escapeHTML(record.description)}</p>` : ''}
+                    ${hasDescription && showDescription ? `<p class="text-wabi-text-secondary text-xs font-normal line-clamp-2 break-all mt-0.5 compact-record-note">${escapeHTML(record.description)}</p>` : ''}
                 </div>
             </div>
-                <div class="shrink-0 text-right">
+                <div class="shrink-0 text-right compact-record-amount">
                     ${
                         showArrow
                             ? `

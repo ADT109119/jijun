@@ -1,4 +1,5 @@
 import { showToast, showInputModal as openInputModal } from '../utils.js'
+import { getLayoutPreference, setLayoutPreference } from '../compactLayout.js'
 
 export class PreferencesPage {
     constructor(app) {
@@ -23,6 +24,14 @@ export class PreferencesPage {
                 </div>
 
                 <div class="p-4 space-y-6">
+                    <div class="bg-wabi-surface border border-wabi-border rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+                        <label for="local-layout-preference">介面佈局（此裝置）</label>
+                        <select id="local-layout-preference" class="border border-wabi-border rounded-md text-sm px-2 py-1">
+                            <option value="auto">自動偵測</option>
+                            <option value="compact">桌面緊湊</option>
+                            <option value="original">原版觸控</option>
+                        </select>
+                    </div>
                     <!-- Keypad & Input Preferences -->
                     <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">記帳小鍵盤</h3>
@@ -183,6 +192,11 @@ export class PreferencesPage {
             </div>
         `
 
+        const layout = document.getElementById('local-layout-preference')
+        if (layout) {
+            layout.value = getLayoutPreference()
+            layout.addEventListener('change', () => setLayoutPreference(layout.value))
+        }
         await this.setupPreferencesListeners(isAndroidApk)
     }
 

@@ -2550,6 +2550,9 @@ export class AddPage {
             document.removeEventListener('keydown', this._keypadListener)
         }
         this._keypadListener = e => {
+            // Desktop menu keyboard navigation must never save a record.
+            if (document.body.classList.contains('compact-layout') &&
+                document.activeElement?.closest('#compact-nav')) return
             if (
                 this.app.router.currentHash &&
                 !this.app.router.currentHash.startsWith('#add')

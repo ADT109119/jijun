@@ -42,7 +42,7 @@ COPY src/ ./src/
 COPY public/ ./public/
 
 # build 前端（AD_FREE / ACCESS_CODE 由 build-arg 注入，100% 編譯期）
-RUN npm run build
+RUN JIJUN_SELF_HOST_BUILD=1 npm run build
 
 # ──────────────────────────── Stage 2: 同步伺服器 ────────────────────────────
 FROM node:22-alpine AS server

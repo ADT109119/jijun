@@ -22,9 +22,9 @@ export class HomePage {
         const ledgerCount = this.app.ledgerManager.getAllLedgers().length
 
         this.app.appContainer.innerHTML = `
-            <div class="page active p-4 pb-24 md:pb-8 max-w-3xl mx-auto">
+            <div class="page active p-4 pb-24 md:pb-8 max-w-3xl mx-auto compact-home-page">
                 <!-- Header -->
-                <div class="flex items-center justify-between mb-6">
+                <div class="flex items-center justify-between mb-6 compact-home-header">
                     <button id="home-month-selector-btn" class="text-2xl font-bold text-wabi-primary bg-transparent border-0 focus:ring-0 flex items-center gap-2">
                         <span id="home-month-display"></span>
                         <i class="fa-solid fa-chevron-down text-base"></i>
@@ -48,10 +48,10 @@ export class HomePage {
                 </div>
 
                 <!-- Balance Card -->
-                <div class="bg-wabi-surface rounded-xl shadow-sm border border-wabi-border p-6 mb-8">
+                <div class="bg-wabi-surface rounded-xl shadow-sm border border-wabi-border p-6 mb-8 compact-home-balance">
                     <p class="text-center text-wabi-text-secondary text-base font-medium">本月結餘</p>
                     <p id="home-balance" class="text-center text-wabi-primary text-4xl font-bold tracking-tight mt-1">$0</p>
-                    <div class="flex justify-around pt-6 mt-4 border-t border-wabi-border">
+                    <div class="flex justify-around pt-6 mt-4 border-t border-wabi-border compact-home-metrics">
                         <div class="text-center">
                             <p class="text-sm text-wabi-text-secondary">總收入</p>
                             <p id="home-income" class="text-lg font-bold text-wabi-income">$0</p>
@@ -63,6 +63,7 @@ export class HomePage {
                     </div>
                 </div>
 
+                <div class="compact-home-widgets">
                 <!-- Budget Widget -->
                 <div id="budget-widget-container"></div>
 
@@ -72,6 +73,7 @@ export class HomePage {
                 <!-- Group Balance Widget -->
                 <div id="group-balance-container"></div>
 
+                </div>
                 <!-- Plugin Widgets -->
                 <div class="flex items-center justify-between mb-2 mt-6">
                      <h3 class="text-sm font-bold text-wabi-text-secondary">小工具</h3>
