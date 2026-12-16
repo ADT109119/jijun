@@ -1,1 +1,0 @@
-(function(){System.register([`./dist-legacy-DDe5u534.js`,`./main-legacy-BRuvH2wv.js`],function(e,t){var n,r;return{setters:[function(e){n=e.registerPlugin},function(e){r=e.t}],execute:function(){e(`App`,n(`App`,{web:()=>r(()=>t.import(`./web-legacy-CsPIdPBE.js`).then(e=>new e.AppWeb),void 0)}))}}})})();
