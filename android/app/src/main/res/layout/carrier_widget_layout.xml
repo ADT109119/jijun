@@ -1,24 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@drawable/widget_carrier_bg">
+    android:background="@drawable/widget_card_bg_light">
 
-    <!-- 頂部黃色 Banner -->
+    <!-- 頂部主題色圓角 Banner -->
     <LinearLayout
+        android:id="@+id/widget_carrier_header"
         android:layout_width="match_parent"
         android:layout_height="32dp"
-        android:background="@drawable/widget_carrier_header_bg"
+        android:background="@drawable/widget_carrier_header_top_accent"
         android:gravity="center_vertical"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp">
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp">
 
         <TextView
+            android:id="@+id/widget_carrier_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="輕鬆記帳 發票載具"
-            android:textColor="#333333"
+            android:textColor="#1E293B"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -32,22 +35,22 @@
         android:gravity="center"
         android:padding="10dp">
 
-        <!-- 條碼顯示區 (Code 39 Bitmap) -->
         <ImageView
             android:id="@+id/widget_barcode_img"
             android:layout_width="match_parent"
             android:layout_height="48dp"
+            android:background="#FFFFFF"
+            android:padding="4dp"
             android:scaleType="fitXY"
             android:contentDescription="載具條碼" />
 
-        <!-- 載具代碼文字 -->
         <TextView
             android:id="@+id/widget_barcode_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:text="/ABC1234"
-            android:textColor="#666666"
+            android:textColor="#2D3748"
             android:textSize="13sp"
             android:textStyle="bold"
             android:letterSpacing="0.1" />

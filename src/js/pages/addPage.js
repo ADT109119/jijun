@@ -1761,6 +1761,9 @@ export class AddPage {
                 )
             )
             categoryGrid.appendChild(manageBtn)
+            if (this.app.pendingWidgetCategory) {
+                this.app.consumePendingWidgetCategory()
+            }
         }
 
         const updateSelectedCategoryUI = category => {

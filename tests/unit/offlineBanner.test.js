@@ -19,7 +19,10 @@ vi.mock('../../src/js/aiService.js', () => ({ AIService: vi.fn() }))
 vi.mock('../../src/js/router.js', () => ({ Router: vi.fn() }))
 vi.mock('../../src/js/tourManager.js', () => ({ GuideManager: vi.fn() }))
 vi.mock('../../src/js/accessGate.js', () => ({ ensureAccess: vi.fn() }))
-vi.mock('../../src/js/widgetHelper.js', () => ({ updateAndroidWidget: vi.fn() }))
+vi.mock('../../src/js/widgetHelper.js', () => ({
+    updateAndroidWidget: vi.fn(),
+    syncPendingWidgetRecords: vi.fn(async () => 0),
+}))
 
 import { EasyAccountingApp } from '../../src/js/main.js'
 

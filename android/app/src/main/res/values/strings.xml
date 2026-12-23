@@ -7,5 +7,7 @@
     <string name="widget_description_main">顯示今日支出、本月結餘和預算進度，並可快速記帳</string>
     <string name="widget_description_carrier">在桌面顯示發票載具條碼，方便快速出示</string>
     <string name="widget_description_shortcut">快速選擇分類並記帳</string>
-    <string name="widget_description_calendar">桌面行事曆金流檢視，一覽當月收支</string>
+    <string name="widget_description_calendar">桌面行事曆金流檢視，支援切換月份與每日金額</string>
+    <string name="widget_description_keypad">免開 App 桌面直接鍵盤輸入金額並記帳</string>
+    <string name="widget_label_keypad">計算機記帳</string>
 </resources>

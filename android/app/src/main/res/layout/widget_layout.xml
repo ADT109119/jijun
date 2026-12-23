@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="horizontal"
     android:padding="16dp"
-    android:background="@drawable/widget_bg"
+    android:background="@drawable/widget_card_bg_light"
     android:baselineAligned="false">
 
     <!-- 左側資料看板 -->
@@ -15,10 +16,11 @@
         android:orientation="vertical">
 
         <TextView
+            android:id="@+id/widget_app_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="輕鬆記帳 2.0"
-            android:textColor="#B3FFFFFF"
+            android:textColor="#2D3748"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -34,17 +36,18 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
                 <TextView
+                    android:id="@+id/widget_label_today"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="今日支出"
-                    android:textColor="#80FFFFFF"
+                    android:textColor="#64748B"
                     android:textSize="10sp"/>
                 <TextView
                     android:id="@+id/widget_today_expense"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="$0"
-                    android:textColor="#FFEF9A9A"
+                    android:textColor="#C5534B"
                     android:textSize="20sp"
                     android:textStyle="bold"/>
             </LinearLayout>
@@ -55,17 +58,18 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
                 <TextView
+                    android:id="@+id/widget_label_month"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="本月結餘"
-                    android:textColor="#80FFFFFF"
+                    android:textColor="#64748B"
                     android:textSize="10sp"/>
                 <TextView
                     android:id="@+id/widget_month_balance"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="$0"
-                    android:textColor="#FFA5D6A7"
+                    android:textColor="#4A8B5C"
                     android:textSize="20sp"
                     android:textStyle="bold"/>
             </LinearLayout>
@@ -78,7 +82,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:text="預算已使用: 0%"
-            android:textColor="#80FFFFFF"
+            android:textColor="#64748B"
             android:textSize="11sp"/>
 
         <ProgressBar
@@ -97,7 +101,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text=""
-            android:textColor="#80FFFFFF"
+            android:textColor="#64748B"
             android:textSize="9sp"
             android:visibility="gone" />
         <TextView
@@ -105,7 +109,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text=""
-            android:textColor="#80FFFFFF"
+            android:textColor="#64748B"
             android:textSize="9sp"
             android:visibility="gone" />
         <TextView
@@ -113,7 +117,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text=""
-            android:textColor="#80FFFFFF"
+            android:textColor="#64748B"
             android:textSize="9sp"
             android:visibility="gone" />
     </LinearLayout>

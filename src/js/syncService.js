@@ -352,9 +352,8 @@ export class SyncService {
      */
     async _signInNative(requestSharing = false) {
         try {
-            const socialLoginPlugin = '@capgo/capacitor-social-login'
             const { SocialLogin } = await import(
-                /* @vite-ignore */ socialLoginPlugin
+                '@capgo/capacitor-social-login'
             )
 
             const GOOGLE_CLIENT_ID = '350965300840-7eutjcl4jq930h5fjvoja4ho77q30cpp.apps.googleusercontent.com'
@@ -620,9 +619,8 @@ export class SyncService {
         // 呼叫原生登出
         if (isNative) {
             try {
-                const socialLoginPlugin = '@capgo/capacitor-social-login'
                 const { SocialLogin } = await import(
-                    /* @vite-ignore */ socialLoginPlugin
+                    '@capgo/capacitor-social-login'
                 )
                 await SocialLogin.logout({ provider: 'google' })
             } catch (e) {

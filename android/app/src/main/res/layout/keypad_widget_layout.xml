@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:background="@drawable/widget_card_bg_light">
+
+    <!-- 頂部：左側 支出/收入 膠囊 + 右側圓角金額顯示框 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="8dp">
+
+        <TextView
+            android:id="@+id/keypad_btn_type"
+            android:layout_width="64dp"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:background="@drawable/widget_panel_bg_expense"
+            android:text="支出"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <LinearLayout
+            android:id="@+id/keypad_display_box"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/widget_panel_bg_light"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="12dp">
+
+            <TextView
+                android:id="@+id/keypad_status_text"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="飲食"
+                android:textColor="#64748B"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/keypad_amount_display"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:text="$0"
+                android:textColor="#2D3748"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 主體區：左側可滑動縮圖分類欄 + 右側日期列與 5x4 計算機鍵盤 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:baselineAligned="false">
+
+        <!-- 左側可滑動分類欄（原生 ListView 支援手指上下捲動 + 圓形縮圖） -->
+        <LinearLayout
+            android:id="@+id/keypad_cat_rail"
+            android:layout_width="64dp"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="4dp"
+            android:background="@drawable/widget_panel_bg_light">
+
+            <ListView
+                android:id="@+id/keypad_cat_list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:divider="@android:color/transparent"
+                android:dividerHeight="4dp"
+                android:scrollbars="none"
+                android:overScrollMode="never" />
+        </LinearLayout>
+
+        <!-- 右側：日期切換列 + 計算機鍵盤 -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:orientation="vertical">
+
+            <!-- 日期選擇列：< 今日 2026/12/18 > -->
+            <LinearLayout
+                android:id="@+id/keypad_date_bar"
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/widget_panel_bg_light"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp">
+
+                <TextView
+                    android:id="@+id/keypad_date_prev"
+                    android:layout_width="28dp"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="◂"
+                    android:textColor="#64748B"
+                    android:textSize="13sp"
+                    android:clickable="true"
+                    android:focusable="true" />
+
+                <TextView
+                    android:id="@+id/keypad_date_text"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="今日 2026/12/18"
+                    android:textColor="#2D3748"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:clickable="true"
+                    android:focusable="true" />
+
+                <TextView
+                    android:id="@+id/keypad_date_next"
+                    android:layout_width="28dp"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="▸"
+                    android:textColor="#64748B"
+                    android:textSize="13sp"
+                    android:clickable="true"
+                    android:focusable="true" />
+            </LinearLayout>
+
+            <!-- 鍵盤 Row 1: 7 8 9 ÷ AC -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal"
+                android:layout_marginBottom="5dp">
+
+                <TextView android:id="@+id/keypad_btn_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="7" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_8" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="8" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_9" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="9" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_div" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_op_key_pill_light" android:text="÷" android:textColor="#334A52" android:textSize="16sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_clear" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:background="@drawable/widget_op_key_pill_light" android:text="AC" android:textColor="#C5534B" android:textSize="12sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+            </LinearLayout>
+
+            <!-- 鍵盤 Row 2: 4 5 6 × ← -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal"
+                android:layout_marginBottom="5dp">
+
+                <TextView android:id="@+id/keypad_btn_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="4" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="5" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="6" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_mul" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_op_key_pill_light" android:text="×" android:textColor="#334A52" android:textSize="16sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                <TextView android:id="@+id/keypad_btn_del" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:background="@drawable/widget_op_key_pill_light" android:text="←" android:textColor="#334A52" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+            </LinearLayout>
+
+            <!-- 鍵盤 Row 3 + Row 4 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="2"
+                android:orientation="horizontal"
+                android:baselineAligned="false">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="4"
+                    android:layout_marginEnd="5dp"
+                    android:orientation="vertical">
+
+                    <!-- Row 3: 1 2 3 + -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:orientation="horizontal"
+                        android:layout_marginBottom="5dp">
+
+                        <TextView android:id="@+id/keypad_btn_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="1" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                        <TextView android:id="@+id/keypad_btn_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="2" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                        <TextView android:id="@+id/keypad_btn_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="3" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                        <TextView android:id="@+id/keypad_btn_add" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:background="@drawable/widget_op_key_pill_light" android:text="+" android:textColor="#334A52" android:textSize="16sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                    </LinearLayout>
+
+                    <!-- Row 4: 00 0 . − -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:orientation="horizontal">
+
+                        <TextView android:id="@+id/keypad_btn_00" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="00" android:textColor="#2D3748" android:textSize="13sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                        <TextView android:id="@+id/keypad_btn_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="0" android:textColor="#2D3748" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                        <TextView android:id="@+id/keypad_btn_dot" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="5dp" android:gravity="center" android:background="@drawable/widget_key_pill_light" android:text="." android:textColor="#2D3748" android:textSize="16sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                        <TextView android:id="@+id/keypad_btn_sub" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:background="@drawable/widget_op_key_pill_light" android:text="−" android:textColor="#334A52" android:textSize="16sp" android:textStyle="bold" android:clickable="true" android:focusable="true" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 右側直跨兩列 OK 按鈕 -->
+                <TextView
+                    android:id="@+id/keypad_btn_save"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:background="@drawable/widget_key_pill_accent"
+                    android:text="OK"
+                    android:textColor="#1E293B"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:clickable="true"
+                    android:focusable="true" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

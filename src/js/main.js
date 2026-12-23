@@ -33,7 +33,7 @@ import { Router } from './router.js'
 import { GuideManager } from './tourManager.js'
 import { escapeHTML } from './utils.js'
 import { ensureAccess } from './accessGate.js'
-import { updateAndroidWidget } from './widgetHelper.js'
+import { updateAndroidWidget, syncPendingWidgetRecords } from './widgetHelper.js'
 
 import { HomePage } from './pages/homePage.js'
 import { AddPage } from './pages/addPage.js'
@@ -318,11 +318,25 @@ export class EasyAccountingApp {
             window.location.hash = `add?${redirectParams.toString()}`
         }
 
+        // 偵測 Capacitor 原生環境：啟動路由渲染前先匯入桌面計算機小工具暫存紀錄，
+        // 避免首頁首次渲染漏掉新紀錄，或 onPageRenderAfter 提前覆寫小工具樂觀統計
+        const isNative =
+            typeof window !== 'undefined' &&
+            window.Capacitor &&
+            window.Capacitor.isNativePlatform &&
+            window.Capacitor.isNativePlatform()
+        if (isNative) {
+            try {
+                await syncPendingWidgetRecords(this.dataService)
+            } catch (err) {
+                console.warn('啟動匯入 Android Widget 暫存紀錄失敗:', err)
+            }
+        }
+
         // Start Router
         this.router.init()
 
-        // 偵測並設定 Capacitor 原生環境
-        const isNative = typeof window !== 'undefined' && window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();
+        // 註冊 Capacitor 原生監聽器與小工具同步
         if (isNative) {
             // 處理 Capacitor Android 實體返回鍵與 Deep Link
             import('@capacitor/app').then(({ App }) => {
@@ -365,23 +379,45 @@ export class EasyAccountingApp {
                         this.handleDeepLink(event.url)
                     }
                 })
+
+                // 從背景回到前景時，同步直接輸入鍵盤小工具暫存紀錄並安全刷新畫面與 Widget
+                App.addListener('appStateChange', async ({ isActive }) => {
+                    if (!isActive) return
+                    try {
+                        const imported = await syncPendingWidgetRecords(this.dataService)
+                        if (imported > 0) {
+                            await this._refreshCurrentPageIfSafe()
+                            showToast(`已從桌面小工具同步 ${imported} 筆記帳紀錄`, 'success')
+                        }
+                        await updateAndroidWidget(this.dataService, this.budgetManager)
+                    } catch (err) {
+                        console.warn('前景恢復同步 Widget 失敗:', err)
+                    }
+                })
             }).catch(err => {
                 console.warn('載入 @capacitor/app 失敗:', err)
             })
 
-            // 初始化時更新一次 Widget 資料
-            if (['home', 'records'].includes(window.location.hash.replace('#', '') || 'home')) {
+            // 啟動完成後刷新一次所有 Widget 與主題色票
+            Promise.resolve(
+                updateAndroidWidget(this.dataService, this.budgetManager)
+            ).catch(err => {
+                console.warn('初始化同步 Android Widget 失敗:', err)
+            })
+
+            // 主題切換時立即同步所有桌面小工具配色
+            window.addEventListener('themechange', () => {
                 Promise.resolve(
                     updateAndroidWidget(this.dataService, this.budgetManager)
                 ).catch(err => {
-                    console.warn('更新 Android Widget 失敗:', err)
+                    console.warn('主題切換更新 Android Widget 失敗:', err)
                 })
-            }
+            })
         }
 
-        // 每次渲染頁面完成後，同步更新 Widget 資料
+        // 每次渲染頁面完成後，同步更新 Widget 資料（stats 頁由 StatsPage.render 自行帶入 calendarData 同步）
         this.pluginManager.registerHook('onPageRenderAfter', (pageName) => {
-            if (['home', 'records'].includes(pageName)) {
+            if (['home', 'records', 'settings'].includes(pageName)) {
                 Promise.resolve(
                     updateAndroidWidget(this.dataService, this.budgetManager)
                 ).catch(err => {
@@ -391,13 +427,7 @@ export class EasyAccountingApp {
 
             // 處理小工具捷徑分類自動選取
             if (pageName === 'add' && this.pendingWidgetCategory) {
-                const categoryId = this.pendingWidgetCategory;
-                this.pendingWidgetCategory = null; // 清除暫存
-                
-                // 等待 DOM 渲染完畢再點擊
-                setTimeout(() => {
-                    this.autoSelectCategoryOnAddPage(categoryId);
-                }, 100);
+                this.consumePendingWidgetCategory()
             }
         });
     }
@@ -434,15 +464,23 @@ export class EasyAccountingApp {
      */
     handleDeepLink(urlStr) {
         try {
-            // 解析 deep link，例如 easyaccounting://home?widget_action=quick_add&category=food
+            // 解析 deep link，例如 easyaccounting://app/home?widget_action=quick_add&category=food
             const url = new URL(urlStr);
             if (url.protocol === 'easyaccounting:') {
-                if (url.searchParams.get('widget_action') === 'quick_add') {
+                const action = url.searchParams.get('widget_action');
+                const path = (url.pathname || '').replace(/^\/+/, '');
+                if (action === 'quick_add') {
                     const category = url.searchParams.get('category');
-                    if (category) {
-                        this.pendingWidgetCategory = category;
+                    this.pendingWidgetCategory = category || null;
+                    if (window.location.hash === '#add') {
+                        if (this.pendingWidgetCategory) {
+                            this.consumePendingWidgetCategory();
+                        }
+                    } else {
+                        window.location.hash = '#add';
                     }
-                    window.location.hash = '#add';
+                } else if (path === 'stats' || url.hostname === 'stats') {
+                    window.location.hash = '#stats';
                 }
             }
         } catch (e) {
@@ -451,21 +489,143 @@ export class EasyAccountingApp {
     }
 
     /**
-     * 自動選取記帳頁面上的類別
-     * @param {string} categoryId 
+     * 安全重繪當前檢視頁面（僅於列表/統計類頁面且無開啟彈窗時重繪，避免洗掉 #add 未儲存表單）
      */
-    autoSelectCategoryOnAddPage(categoryId) {
-        const targetId = String(categoryId ?? '')
-        const btn = Array.from(
-            document.querySelectorAll('.category-button')
-        ).find(el => el.dataset.categoryId === targetId)
-        if (btn) {
-            btn.click()
+    async _refreshCurrentPageIfSafe() {
+        if (!this.router) return
+        const hash = window.location.hash || '#home'
+        const pageName = hash.substring(1).split('?')[0] || 'home'
+        const safeRefreshPages = new Set([
+            'home',
+            'records',
+            'stats',
+            'accounts',
+            'debts',
+            'groups',
+            'comparison',
+        ])
+        if (!safeRefreshPages.has(pageName)) return
+        if (
+            typeof document !== 'undefined' &&
+            document.querySelector(
+                '#ledger-switcher-popup, #manage-categories-modal, #custom-category-modal, #guide-tour-bubble'
+            )
+        ) {
+            return
+        }
+        this.router.currentHash = null
+        await this.router.handleRouteChange()
+    }
+
+    /**
+     * 消費暫存的小工具分類並重試直到 #add 頁面類別按鈕渲染完成
+     */
+    consumePendingWidgetCategory(attempt = 0) {
+        if (this._switchingWidgetTab) return
+        if (this._widgetCatRetryTimer) {
+            clearTimeout(this._widgetCatRetryTimer)
+            this._widgetCatRetryTimer = null
+        }
+        if (!this.pendingWidgetCategory) return
+        const categoryId = this.pendingWidgetCategory
+        if (this.autoSelectCategoryOnAddPage(categoryId)) {
+            this.pendingWidgetCategory = null
+            return
+        }
+        if (attempt < 15) {
+            this._widgetCatRetryTimer = setTimeout(() => {
+                this._widgetCatRetryTimer = null
+                this.consumePendingWidgetCategory(attempt + 1)
+            }, 80)
         } else {
             console.warn(
-                `Category button for categoryId "${categoryId}" not found.`
+                `Category button for categoryId "${categoryId}" not found after retries.`
             )
+            this.pendingWidgetCategory = null
         }
+    }
+
+    /**
+     * 自動選取記帳頁面上的類別（支援舊版小工具別名、名稱回退與自動切回支出頁籤）
+     * @param {string} categoryId
+     * @returns {boolean} 是否成功選取
+     */
+    autoSelectCategoryOnAddPage(categoryId) {
+        const rawId = String(categoryId ?? '').trim()
+        if (!rawId) return false
+
+        const aliases = {
+            transport: 'traffic',
+            entertainment: 'fun',
+            daily: 'life',
+            shopping: 'another',
+        }
+        const expenseShortcutIds = new Set([
+            'food',
+            'traffic',
+            'fun',
+            'life',
+            'another',
+            'medi',
+            'edu',
+            'transport',
+            'entertainment',
+            'daily',
+            'shopping',
+        ])
+
+        const findCategoryBtn = () => {
+            const buttons = Array.from(
+                document.querySelectorAll('.category-button')
+            )
+            if (buttons.length === 0) return null
+            // 1. 直接比對 categoryId
+            let found = buttons.find(el => el.dataset.categoryId === rawId)
+            // 2. 若傳入 shopping，優先找自訂名稱為「購物」的類別
+            if (!found && rawId === 'shopping') {
+                found = buttons.find(
+                    el => (el.textContent || '').trim() === '購物'
+                )
+            }
+            // 3. 比對相容別名
+            if (!found && aliases[rawId]) {
+                found = buttons.find(
+                    el => el.dataset.categoryId === aliases[rawId]
+                )
+            }
+            return found || null
+        }
+
+        // 若目前 #add 停留在「收入」分頁而點擊的是桌面支出捷徑（含共用 id「another」），先切回支出分頁
+        const expenseBtn = document.getElementById('add-type-expense')
+        const isOnExpenseTab =
+            !expenseBtn || expenseBtn.classList.contains('bg-wabi-expense')
+        if (!isOnExpenseTab && expenseShortcutIds.has(rawId)) {
+            this._switchingWidgetTab = true
+            try {
+                expenseBtn.click()
+            } finally {
+                this._switchingWidgetTab = false
+            }
+        }
+
+        let btn = findCategoryBtn()
+        if (!btn && !isOnExpenseTab && expenseBtn) {
+            this._switchingWidgetTab = true
+            try {
+                expenseBtn.click()
+            } finally {
+                this._switchingWidgetTab = false
+            }
+            btn = findCategoryBtn()
+        }
+
+        if (btn) {
+            btn.click()
+            btn.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+            return true
+        }
+        return false
     }
 
     async processRecurringTransactions() {

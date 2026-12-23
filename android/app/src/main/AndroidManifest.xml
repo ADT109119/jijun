@@ -98,6 +98,30 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/calendar_widget_info" />
         </receiver>
+
+        <!-- Direct-Input Keypad Bookkeeping Widget -->
+        <receiver
+            android:name=".QuickKeypadWidgetProvider"
+            android:label="@string/widget_label_keypad"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/keypad_widget_info" />
+        </receiver>
+
+        <!-- Internal Non-Exported Receiver for Widget Interactive Actions -->
+        <receiver
+            android:name=".WidgetActionReceiver"
+            android:exported="false" />
+
+        <!-- Scrollable Category Thumbnail Service for Keypad Widget -->
+        <service
+            android:name=".KeypadCategoryService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
     </application>
 
     <!-- Permissions -->

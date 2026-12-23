@@ -1,16 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { mockUpdateWidgetData } = vi.hoisted(() => ({
-    mockUpdateWidgetData: vi.fn().mockResolvedValue({})
+const { mockUpdateWidgetData, mockGetPendingRecords, mockClearPendingRecords } = vi.hoisted(() => ({
+    mockUpdateWidgetData: vi.fn().mockResolvedValue({}),
+    mockGetPendingRecords: vi.fn().mockResolvedValue({ recordsJson: '[]' }),
+    mockClearPendingRecords: vi.fn().mockResolvedValue({}),
 }))
 
 vi.mock('@capacitor/core', () => ({
     registerPlugin: vi.fn(() => ({
-        updateWidgetData: mockUpdateWidgetData
+        updateWidgetData: mockUpdateWidgetData,
+        getPendingRecords: mockGetPendingRecords,
+        clearPendingRecords: mockClearPendingRecords,
     }))
 }))
 
-import { updateAndroidWidget } from '../../src/js/widgetHelper.js'
+import { updateAndroidWidget, syncPendingWidgetRecords } from '../../src/js/widgetHelper.js'
 
 describe('updateAndroidWidget', () => {
     let mockDataService, mockBudgetManager
@@ -360,14 +364,33 @@ describe('updateAndroidWidget', () => {
 
             await updateAndroidWidget(mockDataService, mockBudgetManager)
 
-            expect(mockUpdateWidgetData).toHaveBeenCalledWith({
-                todayExpense: '$150',
-                monthBalance: '+$6,850',
-                budgetProgressText: '預算已使用: 16% (3150/20000)',
-                budgetProgressVal: 16,
-                categoryBudgetStatus: '📊 餐飲已使用 40%',
-                carrierCode: '/ABC123456'
-            })
+            expect(mockUpdateWidgetData).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    todayExpense: '$150',
+                    todayExpenseRaw: 150,
+                    todayExpenseCents: 15000,
+                    todayExpenseDate: '2024-01-15',
+                    monthBalance: '+$6,850',
+                    monthBalanceRaw: 6850,
+                    monthBalanceCents: 685000,
+                    monthBalanceYm: '2024-01',
+                    budgetProgressText: '預算已使用: 16% (3150/20000)',
+                    budgetProgressVal: 16,
+                    categoryBudgetStatus: '📊 餐飲已使用 40%',
+                    carrierCode: '/ABC123456',
+                    activeLedgerUuid: '',
+                    themeMode: 'system',
+                    themeIsDark: false,
+                })
+            )
+            const payload = mockUpdateWidgetData.mock.calls.at(-1)[0]
+            const monthly = JSON.parse(payload.calendarMonthlyJson)
+            expect(monthly['2024-01']).toBeDefined()
+            expect(monthly['2024-01'].i).toBe(10000)
+            expect(monthly['2024-01'].e).toBe(3150)
+            const cats = JSON.parse(payload.widgetCategoriesJson)
+            expect(cats.expense.length).toBeGreaterThan(0)
+            expect(cats.income.length).toBeGreaterThan(0)
         })
 
         it('should call loadBudget and getBudgetStatus', async () => {
@@ -462,5 +485,185 @@ describe('updateAndroidWidget', () => {
                 updateAndroidWidget(mockDataService, mockBudgetManager)
             ).resolves.not.toThrow()
         })
+
+        it('should include activeLedgerUuid and preserve decimal amounts in calendarMonthlyJson', async () => {
+            mockDataService.activeLedgerId = 2
+            mockDataService.getLedger = vi.fn().mockResolvedValue({ id: 2, uuid: 'ledger-uuid-2' })
+            mockDataService.getRecords.mockResolvedValue([
+                { date: '2024-01-15', type: 'expense', category: 'food', amount: 12.5 },
+                { date: '2024-01-15', type: 'expense', category: 'traffic', amount: 30 },
+            ])
+
+            await updateAndroidWidget(mockDataService, mockBudgetManager)
+
+            const payload = mockUpdateWidgetData.mock.calls.at(-1)[0]
+            expect(payload.activeLedgerUuid).toBe('ledger-uuid-2')
+            expect(payload.todayExpenseRaw).toBe(42.5)
+            expect(payload.todayExpenseCents).toBe(4250)
+            const monthly = JSON.parse(payload.calendarMonthlyJson)
+            expect(monthly['2024-01'].d['15'].e).toBe(42.5)
+            expect(monthly['2024-01'].d['15'].c).toBe('交通')
+            expect(monthly['2024-01'].d['15'].k.food.e).toBe(12.5)
+        })
+    })
+})
+
+describe('syncPendingWidgetRecords', () => {
+    let mockDataService
+
+    beforeEach(() => {
+        vi.setSystemTime(new Date(2024, 0, 15))
+        window.Capacitor = { isNativePlatform: () => true }
+        mockGetPendingRecords.mockReset().mockResolvedValue({ recordsJson: '[]' })
+        mockClearPendingRecords.mockReset().mockResolvedValue({})
+
+        mockDataService = {
+            db: {},
+            activeLedgerId: 1,
+            getRecords: vi.fn().mockResolvedValue([]),
+            getLedgers: vi.fn().mockResolvedValue([
+                { id: 1, uuid: 'ledger-1' },
+                { id: 2, uuid: 'ledger-2' },
+            ]),
+            getSetting: vi.fn().mockResolvedValue({ key: 'advancedAccountModeEnabled', value: false }),
+            getAccounts: vi.fn().mockResolvedValue([]),
+            addRecord: vi.fn().mockResolvedValue(1),
+        }
+    })
+
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+    })
+
+    it('should import valid records including decimals and clear processed UUIDs', async () => {
+        mockGetPendingRecords.mockResolvedValue({
+            recordsJson: JSON.stringify([
+                {
+                    uuid: 'u-1',
+                    type: 'expense',
+                    category: 'food',
+                    amount: 12.5,
+                    date: '2024-01-15',
+                    description: '',
+                },
+            ]),
+        })
+
+        const count = await syncPendingWidgetRecords(mockDataService)
+
+        expect(count).toBe(1)
+        expect(mockDataService.addRecord).toHaveBeenCalledWith(
+            expect.objectContaining({
+                uuid: 'u-1',
+                type: 'expense',
+                category: 'food',
+                amount: 12.5,
+                date: '2024-01-15',
+                accountId: null,
+                ledgerId: 1,
+            })
+        )
+        expect(mockClearPendingRecords).toHaveBeenCalledWith({
+            uuidsJson: JSON.stringify(['u-1']),
+        })
+    })
+
+    it('should route records to matching ledger via ledgerUuid and assign default wallet in multi-account mode', async () => {
+        mockDataService.getSetting.mockResolvedValue({
+            key: 'advancedAccountModeEnabled',
+            value: true,
+        })
+        mockDataService.getAccounts.mockResolvedValue([
+            { id: 10, type: 'credit_card', name: 'Card', ledgerId: 2 },
+            { id: 11, type: 'cash', name: 'Cash', ledgerId: 2 },
+        ])
+        mockGetPendingRecords.mockResolvedValue({
+            recordsJson: JSON.stringify([
+                {
+                    uuid: 'u-2',
+                    type: 'expense',
+                    category: 'food',
+                    amount: 250,
+                    date: '2024-01-15',
+                    ledgerUuid: 'ledger-2',
+                },
+            ]),
+        })
+
+        const count = await syncPendingWidgetRecords(mockDataService)
+
+        expect(count).toBe(1)
+        expect(mockDataService.getAccounts).toHaveBeenCalledWith({ ledgerId: 2 })
+        expect(mockDataService.addRecord).toHaveBeenCalledWith(
+            expect.objectContaining({
+                uuid: 'u-2',
+                ledgerId: 2,
+                accountId: 11,
+            })
+        )
+    })
+
+    it('should deduplicate existing UUIDs and isolate single-record failures without skipping clear', async () => {
+        mockDataService.getRecords.mockResolvedValue([{ uuid: 'u-dup' }])
+        mockDataService.addRecord
+            .mockRejectedValueOnce(new Error('disk full'))
+            .mockResolvedValueOnce(2)
+
+        mockGetPendingRecords.mockResolvedValue({
+            recordsJson: JSON.stringify([
+                { uuid: 'u-dup', type: 'expense', category: 'food', amount: 50, date: '2024-01-15' },
+                { uuid: 'u-fail', type: 'expense', category: 'food', amount: 80, date: '2024-01-15' },
+                { uuid: 'u-ok', type: 'income', category: 'salary', amount: 1000, date: '2024-01-15' },
+            ]),
+        })
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+        const count = await syncPendingWidgetRecords(mockDataService)
+
+        expect(count).toBe(1)
+        expect(mockClearPendingRecords).toHaveBeenCalledWith({
+            uuidsJson: JSON.stringify(['u-dup', 'u-ok']),
+        })
+        errSpy.mockRestore()
+    })
+
+    it('should not call clearPendingRecords when processedUuids is empty', async () => {
+        mockGetPendingRecords.mockResolvedValue({
+            recordsJson: JSON.stringify([
+                { type: 'expense', category: 'food', amount: -10, date: '2024-01-15' },
+            ]),
+        })
+
+        const count = await syncPendingWidgetRecords(mockDataService)
+
+        expect(count).toBe(0)
+        expect(mockClearPendingRecords).not.toHaveBeenCalled()
+    })
+
+    it('should serialize concurrent calls with single-flight lock', async () => {
+        let resolvePending
+        mockGetPendingRecords.mockImplementationOnce(
+            () => new Promise(r => { resolvePending = r })
+        )
+
+        const p1 = syncPendingWidgetRecords(mockDataService)
+        const p2 = syncPendingWidgetRecords(mockDataService)
+
+        // 等待動態 import('@capacitor/core') 進入 getPendingRecords
+        await vi.waitFor(() => {
+            expect(typeof resolvePending).toBe('function')
+        })
+
+        resolvePending({
+            recordsJson: JSON.stringify([
+                { uuid: 'u-sf', type: 'expense', category: 'food', amount: 99, date: '2024-01-15' },
+            ]),
+        })
+
+        const [c1, c2] = await Promise.all([p1, p2])
+        expect(c1).toBe(1)
+        expect(c2).toBe(0)
+        expect(mockDataService.addRecord).toHaveBeenCalledTimes(1)
     })
 })

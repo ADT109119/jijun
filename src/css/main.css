@@ -363,6 +363,11 @@ body.has-offline-banner #toast {
         top: env(safe-area-inset-top, 0px);
     }
 
+    /* body 已有全域 padding-top: env(safe-area-inset-top)，原生環境歸零避免與 #app-container 雙重疊加 */
+    body.is-capacitor-native {
+        padding-top: 0px;
+    }
+
     body.is-capacitor-native #app-container {
         padding-top: env(safe-area-inset-top, 0px);
     }

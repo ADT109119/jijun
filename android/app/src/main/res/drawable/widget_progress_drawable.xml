@@ -3,7 +3,7 @@
     <item android:id="@android:id/background">
         <shape>
             <corners android:radius="2dp" />
-            <solid android:color="#26FFFFFF" /> <!-- 進度條底色 -->
+            <solid android:color="#2E64748B" /> <!-- 進度條底色（兼顧淺深色背景可視性） -->
         </shape>
     </item>
     <item android:id="@android:id/progress">

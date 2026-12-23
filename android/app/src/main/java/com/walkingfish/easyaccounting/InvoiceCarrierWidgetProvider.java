@@ -10,8 +10,9 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.widget.RemoteViews;
 import android.util.Log;
+import android.view.View;
+import android.widget.RemoteViews;
 
 public class InvoiceCarrierWidgetProvider extends AppWidgetProvider {
     private static final String TAG = "CarrierWidget";
@@ -25,16 +26,16 @@ public class InvoiceCarrierWidgetProvider extends AppWidgetProvider {
     };
 
     private static final String[] ENCODINGS = {
-        "000110100", "100100001", "001100001", "101100000", "000110001", // 0-4
-        "100110000", "001110000", "000100101", "100100100", "001100100", // 5-9
-        "100001001", "001001001", "101001000", "000011001", "100011000", // A-E
-        "001011000", "000001101", "100001100", "001001100", "000011100", // F-J
-        "100000011", "001000011", "101000010", "000010011", "100010010", // K-O
-        "001010010", "000000111", "100000110", "001000110", "000010110", // P-T
-        "110000001", "011000001", "111000000", "010010001", "110010000", // U-Y
-        "011010000", // Z
-        "010000101", "110000100", "011000100", "010101000", "010100100", // -, ., [space], $, /
-        "010010100", "000101010", "010001100"  // +, %, *
+        "000110100", "100100001", "001100001", "101100000", "000110001",
+        "100110000", "001110000", "000100101", "100100100", "001100100",
+        "100001001", "001001001", "101001000", "000011001", "100011000",
+        "001011000", "000001101", "100001100", "001001100", "000011100",
+        "100000011", "001000011", "101000010", "000010011", "100010010",
+        "001010010", "000000111", "100000110", "001000110", "000010110",
+        "110000001", "011000001", "111000000", "010010001", "110010000",
+        "011010000",
+        "010000101", "110000100", "011000100", "010101000", "010100100",
+        "010010100", "000101010", "010001100"
     };
 
     @Override
@@ -45,22 +46,36 @@ public class InvoiceCarrierWidgetProvider extends AppWidgetProvider {
     }
 
     private void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
-        SharedPreferences sharedPref = context.getSharedPreferences("WidgetData", Context.MODE_PRIVATE);
+        SharedPreferences sharedPref = context.getSharedPreferences(WidgetStoragePlugin.PREF_NAME, Context.MODE_PRIVATE);
         String carrierCode = sharedPref.getString("carrier_code", "");
+        if (carrierCode == null) carrierCode = "";
+        WidgetThemeHelper.Palette p = WidgetThemeHelper.resolve(context);
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.carrier_widget_layout);
+        WidgetThemeHelper.applyCardBackground(views, R.id.widget_root, p);
+        WidgetThemeHelper.applyTintedShape(
+                views,
+                R.id.widget_carrier_header,
+                R.drawable.widget_carrier_header_top,
+                p.accent,
+                R.drawable.widget_carrier_header_top_accent
+        );
+        views.setTextColor(R.id.widget_carrier_title, p.textOnAccent);
+        views.setTextColor(R.id.widget_barcode_text, p.textPrimary);
 
         if (carrierCode.trim().isEmpty()) {
             views.setTextViewText(R.id.widget_barcode_text, "請在設定頁配置發票載具");
             views.setImageViewBitmap(R.id.widget_barcode_img, null);
+            views.setViewVisibility(R.id.widget_barcode_img, View.GONE);
         } else {
             views.setTextViewText(R.id.widget_barcode_text, carrierCode);
-            // 繪製 Code 39 條碼
             Bitmap barcodeBmp = generateCode39(carrierCode);
             if (barcodeBmp != null) {
+                views.setViewVisibility(R.id.widget_barcode_img, View.VISIBLE);
                 views.setImageViewBitmap(R.id.widget_barcode_img, barcodeBmp);
             } else {
                 views.setImageViewBitmap(R.id.widget_barcode_img, null);
+                views.setViewVisibility(R.id.widget_barcode_img, View.GONE);
                 views.setTextViewText(R.id.widget_barcode_text, "載具格式不支援");
             }
         }
@@ -68,31 +83,22 @@ public class InvoiceCarrierWidgetProvider extends AppWidgetProvider {
         appWidgetManager.updateAppWidget(appWidgetId, views);
     }
 
-    /**
-     * 簡易 Code 39 條碼生成器
-     */
     private Bitmap generateCode39(String rawCode) {
         try {
-            // Code 39 必須包含起訖符 *
             String code = "*" + rawCode.toUpperCase() + "*";
             int length = code.length();
 
-            // 計算寬度
-            // 每個字元有 9 個元素 (3 寬 6 窄)
-            // 窄元素 = 2px，寬元素 = 6px (1:3 比例)
-            // 每個字元寬度 = 3*6 + 6*2 = 30px
-            // 字元與字元間隙 = 2px
             int narrowWidth = 2;
             int wideWidth = 6;
             int charGap = 2;
-            
+
             int charWidth = (3 * wideWidth) + (6 * narrowWidth);
             int totalWidth = (length * charWidth) + ((length - 1) * charGap);
-            int height = 80; // 條碼高度為 80px
+            int height = 80;
 
             Bitmap bitmap = Bitmap.createBitmap(totalWidth, height, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
-            canvas.drawColor(Color.WHITE); // 條碼背景必須為純白以供掃描
+            canvas.drawColor(Color.WHITE);
 
             Paint paint = new Paint();
             paint.setColor(Color.BLACK);
@@ -104,12 +110,11 @@ public class InvoiceCarrierWidgetProvider extends AppWidgetProvider {
                 char c = code.charAt(i);
                 String encoding = getEncoding(c);
                 if (encoding == null) {
-                    return null; // 不支援字元
+                    return null;
                 }
 
-                // 繪製 9 個元素
                 for (int element = 0; element < 9; element++) {
-                    boolean isBar = (element % 2 == 0); // 偶數位為黑條，奇數位為白空
+                    boolean isBar = (element % 2 == 0);
                     boolean isWide = (encoding.charAt(element) == '1');
                     int elementWidth = isWide ? wideWidth : narrowWidth;
 
@@ -119,7 +124,6 @@ public class InvoiceCarrierWidgetProvider extends AppWidgetProvider {
                     currentX += elementWidth;
                 }
 
-                // 繪製字元間隙 (白空)
                 currentX += charGap;
             }
 

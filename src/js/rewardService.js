@@ -750,7 +750,7 @@ export class RewardService {
                     const feedOptions = {
                         feedId,
                         isTesting: AD_IS_TESTING,
-                        template: NativeAdTemplate?.Small ?? 'small',
+                        template: NativeAdTemplate?.Medium ?? 'medium',
                         style,
                         visibleArea: () => this._getSettingsVisibleArea(),
                     }
@@ -789,7 +789,7 @@ export class RewardService {
 
                     this._settingsNativeFeed = feed
 
-                    // 載入失敗（離線 / 無庫存 / Small 模板收到影片素材）時收合容器並徹底釋放資源
+                    // 載入失敗（離線 / 無庫存 / 素材異常）時收合容器並徹底釋放資源
                     if (
                         typeof feed.addListener === 'function' &&
                         NativeAdPluginEvents?.FailedToLoad
@@ -817,12 +817,12 @@ export class RewardService {
                         this._settingsNativeListeners.push(failHandle)
                     }
 
-                    // 掛載 Custom Element 佔位槽（Small 模板最小高度 120px）
+                    // 掛載 Custom Element 佔位槽（Medium 模板建議高度 320-340px，確保媒體區達 Android 120x120dp 門檻）
                     container.innerHTML = `
                         <capacitor-admob-native
                             feed-id="${feedId}"
                             slot-key="${slotKey}"
-                            style="display:block;width:100%;height:120px;"
+                            style="display:block;width:100%;height:330px;"
                         ></capacitor-admob-native>
                     `
 

@@ -20,16 +20,37 @@ public class QuickCategoryWidgetProvider extends AppWidgetProvider {
 
     private void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.shortcut_widget_layout);
+        WidgetThemeHelper.Palette p = WidgetThemeHelper.resolve(context);
 
-        // 綁定「＋ 記一筆」按鈕 Deep Link
+        WidgetThemeHelper.applyCardBackground(views, R.id.widget_root, p);
+        WidgetThemeHelper.applyTintedShape(
+                views,
+                R.id.widget_shortcut_btn_add,
+                R.drawable.widget_chip_pill,
+                p.accent,
+                R.drawable.widget_chip_pill_accent
+        );
+        views.setTextColor(R.id.widget_shortcut_btn_add, p.textOnAccent);
+        views.setTextColor(R.id.widget_shortcut_title, p.textPrimary);
+        views.setInt(R.id.widget_shortcut_divider, "setBackgroundColor", WidgetThemeHelper.withAlpha(p.border, 150));
+
+        int[] labelIds = {
+                R.id.widget_shortcut_label_food,
+                R.id.widget_shortcut_label_transport,
+                R.id.widget_shortcut_label_entertainment,
+                R.id.widget_shortcut_label_shopping,
+                R.id.widget_shortcut_label_daily
+        };
+        for (int id : labelIds) {
+            views.setTextColor(id, p.textSecondary);
+        }
+
         views.setOnClickPendingIntent(R.id.widget_shortcut_btn_add, getPendingIntent(context, "", 10));
-
-        // 綁定 5 個分類按鈕 Deep Link
         views.setOnClickPendingIntent(R.id.widget_shortcut_cat_food, getPendingIntent(context, "food", 1));
-        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_transport, getPendingIntent(context, "transport", 2));
-        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_entertainment, getPendingIntent(context, "entertainment", 3));
-        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_shopping, getPendingIntent(context, "shopping", 4));
-        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_daily, getPendingIntent(context, "daily", 5));
+        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_transport, getPendingIntent(context, "traffic", 2));
+        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_entertainment, getPendingIntent(context, "fun", 3));
+        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_shopping, getPendingIntent(context, "another", 4));
+        views.setOnClickPendingIntent(R.id.widget_shortcut_cat_daily, getPendingIntent(context, "life", 5));
 
         appWidgetManager.updateAppWidget(appWidgetId, views);
     }
@@ -37,19 +58,19 @@ public class QuickCategoryWidgetProvider extends AppWidgetProvider {
     private PendingIntent getPendingIntent(Context context, String category, int requestCode) {
         Intent intent = new Intent(context, MainActivity.class);
         intent.setAction(Intent.ACTION_VIEW);
-        
+
         String url = "easyaccounting://app/home?widget_action=quick_add";
         if (!category.isEmpty()) {
             url += "&category=" + category;
         }
-        
+
         intent.setData(Uri.parse(url));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 
         return PendingIntent.getActivity(
-            context, 
-            requestCode, 
-            intent, 
+            context,
+            requestCode,
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
     }

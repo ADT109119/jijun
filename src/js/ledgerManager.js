@@ -81,6 +81,24 @@ export class LedgerManager {
             showToast('帳本不存在', 'error')
             return
         }
+
+        // 原生環境切換帳本前先匯入桌面小工具待同步紀錄，確保紀錄歸屬至切換前的原帳本
+        if (
+            typeof window !== 'undefined' &&
+            window.Capacitor?.isNativePlatform?.()
+        ) {
+            try {
+                const { syncPendingWidgetRecords } = await import(
+                    './widgetHelper.js'
+                )
+                if (typeof syncPendingWidgetRecords === 'function') {
+                    await syncPendingWidgetRecords(this.dataService)
+                }
+            } catch (_) {
+                /* 匯入失敗不阻擋切換帳本 */
+            }
+        }
+
         this.dataService.setActiveLedger(ledgerId)
 
         // 重新載入帳戶清單（因為帳戶歸屬帳本）

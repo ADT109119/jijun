@@ -106,12 +106,39 @@ export class CategoryManager {
                         this.hiddenCategories
                     )
                 }
+                this._scheduleWidgetSync()
             }
             return true
         } catch (error) {
             console.error('儲存分類設定失敗:', error)
             return false
         }
+    }
+
+    _scheduleWidgetSync() {
+        if (
+            !this.dataService ||
+            typeof window === 'undefined' ||
+            !window.Capacitor?.isNativePlatform?.()
+        ) {
+            return
+        }
+        if (this._widgetSyncTimer) {
+            clearTimeout(this._widgetSyncTimer)
+        }
+        this._widgetSyncTimer = setTimeout(() => {
+            this._widgetSyncTimer = null
+            import('./widgetHelper.js')
+                .then(({ updateAndroidWidget }) => {
+                    if (typeof updateAndroidWidget === 'function') {
+                        return updateAndroidWidget(
+                            this.dataService,
+                            window.app?.budgetManager
+                        )
+                    }
+                })
+                .catch(() => {})
+        }, 300)
     }
 
     async saveCustomCategories(skipLog = false) {
@@ -130,6 +157,7 @@ export class CategoryManager {
                         this.customCategories
                     )
                 }
+                this._scheduleWidgetSync()
             }
             return true
         } catch (error) {
