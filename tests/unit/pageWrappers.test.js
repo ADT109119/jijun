@@ -146,7 +146,7 @@ describe('PrivacyPage', () => {
         expect(html).toContain('page active')
     })
 
-    it('應包含全部 5 個政策章節標題', async () => {
+    it('應包含全部 6 個政策章節標題', async () => {
         const page = new PrivacyPage(mockApp)
         await page.render()
 
@@ -154,9 +154,10 @@ describe('PrivacyPage', () => {
         expect(html).toContain('1. 本機資料儲存')
         // innerHTML 序列化時 & 會被編碼為 &amp;（jsdom 標準行為），故斷言編碼後的字串
         expect(html).toContain('2. 雲端備份&amp;同步功能')
-        expect(html).toContain('3. 廣告與第三方服務')
-        expect(html).toContain('4. 資料刪除')
-        expect(html).toContain('5. 政策更新')
+        expect(html).toContain('3. 裝置權限說明')
+        expect(html).toContain('4. 廣告與第三方服務')
+        expect(html).toContain('5. 資料刪除')
+        expect(html).toContain('6. 政策更新')
     })
 
     it('應包含 Google 隱私權政策外部連結（target=_blank）', async () => {
@@ -177,6 +178,6 @@ describe('PrivacyPage', () => {
         const html = mockApp.appContainer.innerHTML
         expect(html).toContain('IndexedDB')
         expect(html).toContain('Google Drive')
-        expect(html).toContain('Google Identity Services')
+        expect(html).toContain('Google 登入')
     })
 })

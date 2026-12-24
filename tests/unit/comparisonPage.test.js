@@ -181,7 +181,7 @@ describe('ComparisonPage - render() 骨架', () => {
         await globalThis.__page.render()
         const back = getContainer().querySelector('a[href="#stats"]')
         expect(back).not.toBeNull()
-        expect(back.textContent).toContain('返回')
+        expect(back.getAttribute('aria-label')).toContain('返回')
         const title = getContainer().querySelector('h1')
         expect(title.textContent).toContain('跨月比較報表')
         expect(
@@ -197,12 +197,11 @@ describe('ComparisonPage - render() 骨架', () => {
         await globalThis.__page.render()
         const monthBtn = getContainer().querySelector('#comp-period-month')
         const yearBtn = getContainer().querySelector('#comp-period-year')
-        expect(monthBtn.classList.contains('bg-wabi-surface')).toBe(true)
-        expect(monthBtn.classList.contains('text-wabi-primary')).toBe(true)
+        expect(monthBtn.classList.contains('wabi-pill-active')).toBe(true)
         expect(yearBtn.classList.contains('text-wabi-text-secondary')).toBe(
             true
         )
-        expect(yearBtn.classList.contains('bg-wabi-surface')).toBe(false)
+        expect(yearBtn.classList.contains('wabi-pill-active')).toBe(false)
     })
 
     it('預設選取最後 2 個月且計數顯示 2', async () => {
@@ -232,7 +231,7 @@ describe('ComparisonPage - 期間類型切換', () => {
         expect(getCountText()).toBe('2')
         const monthBtn = getContainer().querySelector('#comp-period-month')
         const yearBtn = getContainer().querySelector('#comp-period-year')
-        expect(yearBtn.classList.contains('bg-wabi-surface')).toBe(true)
+        expect(yearBtn.classList.contains('wabi-pill-active')).toBe(true)
         expect(monthBtn.classList.contains('text-wabi-text-secondary')).toBe(
             true
         )
@@ -343,7 +342,7 @@ describe('ComparisonPage - 開始比較成功', () => {
         await globalThis.__page.render()
         getContainer().querySelector('#comp-filter-expense').click()
         const expenseBtn = getContainer().querySelector('#comp-filter-expense')
-        expect(expenseBtn.classList.contains('bg-wabi-surface')).toBe(true)
+        expect(expenseBtn.classList.contains('wabi-pill-active')).toBe(true)
         await clickRun()
         expect(comp.calculateComparison).toHaveBeenCalledWith(
             'month',

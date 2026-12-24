@@ -637,13 +637,9 @@ describe('StatisticsManager.updatePeriodButtons', () => {
             container.querySelector('.period-btn[data-period="year"]'),
             container.querySelector('.period-btn[data-period="custom"]'),
         ]
-        expect(monthBtn.classList.contains('bg-wabi-surface')).toBe(true)
-        expect(monthBtn.classList.contains('text-wabi-primary')).toBe(true)
-        expect(monthBtn.classList.contains('shadow-sm')).toBe(true)
+        expect(monthBtn.classList.contains('wabi-pill-active')).toBe(true)
         for (const btn of others) {
-            expect(btn.classList.contains('bg-wabi-surface')).toBe(false)
-            expect(btn.classList.contains('text-wabi-primary')).toBe(false)
-            expect(btn.classList.contains('shadow-sm')).toBe(false)
+            expect(btn.classList.contains('wabi-pill-active')).toBe(false)
             expect(btn.classList.contains('text-wabi-text-secondary')).toBe(true)
         }
     })
@@ -654,7 +650,7 @@ describe('StatisticsManager.updatePeriodButtons', () => {
         expect(
             container
                 .querySelector('.period-btn[data-period="week"]')
-                .classList.contains('text-wabi-primary')
+                .classList.contains('wabi-pill-active')
         ).toBe(true)
         expect(
             container

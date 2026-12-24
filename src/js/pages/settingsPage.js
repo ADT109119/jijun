@@ -26,7 +26,7 @@ export class SettingsPage {
 
         this.app.appContainer.innerHTML = `
             <div class="page active max-w-3xl mx-auto">
-                <div class="flex items-center p-4 pb-2 justify-between bg-wabi-bg sticky top-0 z-10">
+                <div class="flex items-center p-4 pb-3 justify-between bg-wabi-bg/85 backdrop-blur-md border-b border-wabi-border/50 sticky top-0 z-10">
                     <h2 class="text-wabi-primary text-lg font-bold flex-1 text-center">設定</h2>
                 </div>
                 <div class="p-4 space-y-6">
@@ -39,8 +39,8 @@ export class SettingsPage {
                         </div>
 
                         <!-- 多帳戶模式 -->
-                        <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between">
-                            <div class="flex items-center gap-4">
+                        <div class="w-full flex items-center gap-3.5 bg-transparent px-4 min-h-14 py-2.5 justify-between">
+                            <div class="flex items-center gap-3.5 flex-1 min-w-0">
                                 <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
                                     <i class="fa-solid fa-wallet"></i>
                                 </div>
@@ -49,7 +49,7 @@ export class SettingsPage {
                                     <p class="text-xs text-wabi-text-secondary">管理現金、銀行、信用卡與轉帳</p>
                                 </div>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer">
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
                                 <input type="checkbox" id="advanced-account-mode-toggle" class="sr-only peer">
                                 <div class="w-11 h-6 bg-wabi-bg border border-wabi-border rounded-full peer peer-focus:ring-4 peer-focus:ring-wabi-accent/30 peer-checked:bg-wabi-primary peer-checked:border-wabi-primary transition-colors"></div>
                                 <span class="absolute left-1 top-1 w-4 h-4 bg-wabi-surface rounded-full transition-transform peer-checked:translate-x-full"></span>
@@ -64,8 +64,8 @@ export class SettingsPage {
                         ${this.createSettingItem('fa-solid fa-repeat', '週期性交易', 'manage-recurring-btn', '定時自動記帳與固定收支')}
 
                         <!-- 攤提/分期管理 -->
-                        <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between">
-                            <div class="flex items-center gap-4">
+                        <div class="w-full flex items-center gap-3.5 bg-transparent px-4 min-h-14 py-2.5 justify-between">
+                            <div class="flex items-center gap-3.5 flex-1 min-w-0">
                                 <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
                                     <i class="fa-solid fa-chart-gantt"></i>
                                 </div>
@@ -74,7 +74,7 @@ export class SettingsPage {
                                     <p class="text-xs text-wabi-text-secondary">大額消費分期付款與資產折舊追蹤</p>
                                 </div>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer">
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
                                 <input type="checkbox" id="amortization-management-toggle" class="sr-only peer">
                                 <div class="w-11 h-6 bg-wabi-bg border border-wabi-border rounded-full peer peer-focus:ring-4 peer-focus:ring-wabi-accent/30 peer-checked:bg-wabi-primary peer-checked:border-wabi-primary transition-colors"></div>
                                 <span class="absolute left-1 top-1 w-4 h-4 bg-wabi-surface rounded-full transition-transform peer-checked:translate-x-full"></span>
@@ -86,8 +86,8 @@ export class SettingsPage {
                         <div class="pl-16 pr-4"><hr class="border-wabi-border"/></div>
 
                         <!-- 欠款管理 -->
-                        <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between">
-                            <div class="flex items-center gap-4">
+                        <div class="w-full flex items-center gap-3.5 bg-transparent px-4 min-h-14 py-2.5 justify-between">
+                            <div class="flex items-center gap-3.5 flex-1 min-w-0">
                                 <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
                                     <i class="fa-solid fa-handshake"></i>
                                 </div>
@@ -96,7 +96,7 @@ export class SettingsPage {
                                     <p class="text-xs text-wabi-text-secondary">借出、借入與聯絡人帳務記錄</p>
                                 </div>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer">
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
                                 <input type="checkbox" id="debt-management-toggle" class="sr-only peer">
                                 <div class="w-11 h-6 bg-wabi-bg border border-wabi-border rounded-full peer peer-focus:ring-4 peer-focus:ring-wabi-accent/30 peer-checked:bg-wabi-primary peer-checked:border-wabi-primary transition-colors"></div>
                                 <span class="absolute left-1 top-1 w-4 h-4 bg-wabi-surface rounded-full transition-transform peer-checked:translate-x-full"></span>
@@ -108,8 +108,8 @@ export class SettingsPage {
                         <div class="pl-16 pr-4"><hr class="border-wabi-border"/></div>
 
                         <!-- 群組功能 -->
-                        <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between">
-                            <div class="flex items-center gap-4">
+                        <div class="w-full flex items-center gap-3.5 bg-transparent px-4 min-h-14 py-2.5 justify-between">
+                            <div class="flex items-center gap-3.5 flex-1 min-w-0">
                                 <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
                                     <i class="fa-solid fa-layer-group"></i>
                                 </div>
@@ -118,7 +118,7 @@ export class SettingsPage {
                                     <p class="text-xs text-wabi-text-secondary">分帳、專案與活動收支分組</p>
                                 </div>
                             </div>
-                            <label class="relative inline-flex items-center cursor-pointer">
+                            <label class="relative inline-flex items-center cursor-pointer shrink-0">
                                 <input type="checkbox" id="group-management-toggle" class="sr-only peer">
                                 <div class="w-11 h-6 bg-wabi-bg border border-wabi-border rounded-full peer peer-focus:ring-4 peer-focus:ring-wabi-accent/30 peer-checked:bg-wabi-primary peer-checked:border-wabi-primary transition-colors"></div>
                                 <span class="absolute left-1 top-1 w-4 h-4 bg-wabi-surface rounded-full transition-transform peer-checked:translate-x-full"></span>
@@ -200,8 +200,8 @@ export class SettingsPage {
                     <!-- 5. 實驗室 (Lab) -->
                     <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">實驗室 (Lab)</h3>
-                        <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between py-2">
-                            <div class="flex items-center gap-4">
+                        <div class="w-full flex items-center gap-3.5 bg-transparent px-4 min-h-14 py-2.5 justify-between">
+                            <div class="flex items-center gap-3.5 flex-1 min-w-0">
                                 <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
                                     <i class="fa-solid fa-microchip"></i>
                                 </div>
@@ -211,12 +211,12 @@ export class SettingsPage {
                                 </div>
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
-                                <button id="ai-model-select-btn" class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-wabi-primary/10 text-wabi-primary hover:bg-wabi-primary/20 transition-colors cursor-pointer" title="點擊設定或更新 AI 模型量化版本">
+                                <button id="ai-model-select-btn" class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-wabi-primary/10 text-wabi-primary hover:bg-wabi-primary/20 transition-colors cursor-pointer whitespace-nowrap shrink-0" title="點擊設定或更新 AI 模型量化版本">
                                     <i class="fa-solid fa-layer-group text-[10px]"></i>
                                     <span id="ai-model-badge-text">Q4_0</span>
                                     <span id="ai-model-update-tag" class="hidden px-1.5 py-0.5 text-[10px] font-bold bg-amber-500 text-white rounded-full">新版本</span>
                                 </button>
-                                <label class="relative inline-flex items-center cursor-pointer">
+                                <label class="relative inline-flex items-center cursor-pointer shrink-0">
                                     <input type="checkbox" id="ai-experimental-toggle" class="sr-only peer">
                                     <div class="w-11 h-6 bg-wabi-bg border border-wabi-border rounded-full peer peer-focus:ring-4 peer-focus:ring-wabi-accent/30 peer-checked:bg-wabi-primary peer-checked:border-wabi-primary transition-colors"></div>
                                     <span class="absolute left-1 top-1 w-4 h-4 bg-wabi-surface rounded-full transition-transform peer-checked:translate-x-full"></span>
@@ -246,7 +246,7 @@ export class SettingsPage {
                                 <p class="text-wabi-text-primary text-base font-normal">GitHub 儲存庫</p>
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
-                                <span id="github-stars" class="flex items-center gap-1 text-wabi-text-secondary text-sm">
+                                <span id="github-stars" class="flex items-center gap-1 text-wabi-text-secondary text-sm whitespace-nowrap tabular-nums">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .587l3.668 7.568 8.332 1.151-6.064 5.828 1.48 8.279-7.416-3.967-7.417 3.967 1.481-8.279-6.064-5.828 8.332-1.151z"/></svg>
                                     <span id="star-count">載入中...</span>
                                 </span>
@@ -388,18 +388,18 @@ export class SettingsPage {
 
     createSettingItem(icon, text, id, subtitle = '') {
         return `
-            <button id="${id}" class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 py-3 justify-between hover:bg-wabi-bg/50 text-left transition-colors cursor-pointer">
-                <div class="flex items-center gap-4">
-                    <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
+            <button id="${id}" class="w-full flex items-center gap-3.5 bg-transparent px-4 min-h-14 py-3 justify-between hover:bg-wabi-bg/50 active:bg-wabi-bg/70 text-left transition-colors cursor-pointer">
+                <div class="flex items-center gap-3.5 flex-1 min-w-0">
+                    <div class="text-wabi-primary flex items-center justify-center rounded-xl bg-wabi-primary/10 shrink-0 size-10">
                         <i class="${icon}"></i>
                     </div>
-                    <div>
-                        <p class="text-wabi-text-primary text-base font-normal">${text}</p>
-                        ${subtitle ? `<p class="text-xs text-wabi-text-secondary">${subtitle}</p>` : ''}
+                    <div class="flex-1 min-w-0">
+                        <p class="text-wabi-text-primary text-base font-normal leading-snug">${text}</p>
+                        ${subtitle ? `<p class="text-xs text-wabi-text-secondary leading-relaxed mt-0.5">${subtitle}</p>` : ''}
                     </div>
                 </div>
-                <div class="shrink-0 text-wabi-text-secondary">
-                    <i class="fa-solid fa-chevron-right"></i>
+                <div class="shrink-0 text-wabi-text-secondary/70 ml-2">
+                    <i class="fa-solid fa-chevron-right text-sm"></i>
                 </div>
             </button>
             <div class="pl-16 pr-4"><hr class="border-wabi-border"/></div>

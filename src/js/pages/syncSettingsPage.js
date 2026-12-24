@@ -91,12 +91,12 @@ export class SyncSettingsPage {
 
         const html = `
             <div class="page active max-w-3xl mx-auto">
-                <div class="flex items-center p-4 pb-2 justify-between bg-wabi-bg sticky top-0 z-10">
-                    <a href="#settings" class="text-wabi-text-secondary hover:text-wabi-primary">
-                        <i class="fa-solid fa-chevron-left text-xl"></i>
+                <div class="flex items-center p-4 pb-3 justify-between bg-wabi-bg/85 backdrop-blur-md border-b border-wabi-border/50 sticky top-0 z-10">
+                    <a href="#settings" class="size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-primary/5 active:scale-95 transition-all shrink-0" aria-label="返回設定">
+                        <i class="fa-solid fa-chevron-left text-lg"></i>
                     </a>
-                    <h2 class="text-wabi-primary text-lg font-bold flex-1 text-center">雲端備份&同步</h2>
-                    <div class="w-8"></div>
+                    <h2 class="text-wabi-primary text-lg font-bold flex-1 min-w-0 truncate whitespace-nowrap text-center">雲端備份&同步</h2>
+                    <div class="w-10 shrink-0"></div>
                 </div>
                 <div class="p-4 space-y-6 pb-24">
 
@@ -147,16 +147,16 @@ export class SyncSettingsPage {
         const selfhostConnected = isSelfHostMode
         const tab = (id, icon, label, active, connected) => `
             <button id="${id}"
-                class="flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-medium rounded-lg transition-colors ${active
-                    ? 'bg-wabi-primary text-wabi-surface'
-                    : 'bg-wabi-surface text-wabi-text-secondary border border-wabi-border hover:bg-wabi-bg'}">
+                class="flex-1 flex items-center justify-center gap-2 py-2 px-3 text-sm font-medium rounded-full whitespace-nowrap transition-all ${active
+                    ? 'wabi-pill-active'
+                    : 'text-wabi-text-secondary hover:text-wabi-primary'}">
                 <i class="fa-solid ${icon}"></i> ${label}
-                ${connected ? '<span class="w-2 h-2 rounded-full bg-green-400" title="目前資料通道"></span>' : ''}
+                ${connected ? '<span class="w-2 h-2 rounded-full bg-emerald-400" title="目前資料通道"></span>' : ''}
             </button>`
         return `
-            <div class="bg-wabi-surface rounded-xl p-3 space-y-2">
-                <p class="text-xs text-wabi-text-secondary">同步服務模式</p>
-                <div class="flex gap-2">
+            <div class="wabi-card p-3.5 space-y-2.5">
+                <p class="text-xs font-medium text-wabi-text-secondary px-1">同步服務模式</p>
+                <div class="wabi-segmented flex gap-1">
                     ${tab('sync-mode-official', 'fa-cloud', 'Google 雲端', mode === 'official', officialConnected)}
                     ${tab('sync-mode-selfhost', 'fa-server', '自架伺服器', mode === 'selfhost', selfhostConnected)}
                 </div>
@@ -175,21 +175,28 @@ export class SyncSettingsPage {
             ? `
             <div class="text-center py-4">
                 <p class="text-sm text-wabi-text-secondary mb-3">登入 Google 帳號以使用雲端備份和同步功能</p>
-                <button id="sync-sign-in-btn" class="px-6 py-2.5 bg-wabi-surface border border-wabi-border rounded-lg shadow-sm hover:shadow-md transition-shadow flex items-center justify-center gap-2 mx-auto">
+                <button id="sync-sign-in-btn" class="px-6 py-2.5 bg-wabi-surface border border-wabi-border rounded-xl shadow-sm hover:shadow-md active:scale-95 transition-all flex items-center justify-center gap-2 mx-auto whitespace-nowrap">
                     ${GOOGLE_BTN_INNER}
                 </button>
             </div>
             `
             : ''
         return `
-            <div class="bg-wabi-surface rounded-xl p-4 space-y-4">
-                <div class="space-y-1">
-                    <h3 class="text-wabi-primary text-base font-bold"><i class="fa-solid fa-shield-halved mr-2"></i>Google 雲端服務</h3>
-                    <p class="text-xs text-wabi-text-secondary">
+            <div class="wabi-card p-4 sm:p-5 space-y-4">
+                <div class="space-y-1.5">
+                    <h3 class="text-wabi-primary text-base font-bold flex items-center gap-2">
+                        <span class="size-7 rounded-lg bg-wabi-income/15 text-wabi-income flex items-center justify-center text-xs shrink-0"><i class="fa-solid fa-cloud"></i></span>
+                        <span>Google 雲端服務</span>
+                    </h3>
+                    <p class="text-xs text-wabi-text-secondary leading-relaxed">
                         使用個人 Google Drive 作為雲端儲存空間，伺服器僅轉發授權請求，記帳資料存於你的 Drive。
                     </p>
                 </div>
                 ${googleSignInCard}
+                <div class="wabi-tint-info flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-wabi-primary font-medium">
+                    <i class="fa-solid fa-shield-halved text-wabi-income shrink-0"></i>
+                    <span>本機離線優先，資料自主掌握</span>
+                </div>
                 <div class="pt-3 border-t border-wabi-border space-y-2">
                     <label class="text-sm text-wabi-text-secondary">同步伺服器地址</label>
                     <div class="flex flex-wrap gap-2">
@@ -220,7 +227,7 @@ export class SyncSettingsPage {
                 ? '（經自架伺服器代理換證）'
                 : ''
         return `
-            <div class="bg-wabi-surface rounded-xl p-4 space-y-3">
+            <div class="wabi-card p-4 sm:p-5 space-y-3">
                 <div class="flex items-center gap-3 p-3 bg-wabi-bg rounded-lg border border-wabi-border">
                     ${userInfo?.picture
                         ? `<img src="${escapeHTML(userInfo.picture)}" class="w-10 h-10 rounded-full" alt="avatar" />`
@@ -300,7 +307,7 @@ export class SyncSettingsPage {
         `
 
         return `
-            <div id="selfhost-section" class="bg-wabi-surface rounded-xl p-4 space-y-4">
+            <div id="selfhost-section" class="wabi-card p-4 sm:p-5 space-y-4">
                 <div class="space-y-1">
                     <div class="flex items-center justify-between gap-2">
                         <h3 class="text-wabi-primary text-base font-bold"><i class="fa-solid fa-server mr-2"></i>自架伺服器</h3>
@@ -435,7 +442,7 @@ export class SyncSettingsPage {
             : '備份保留策略：近 7 天的備份全部保留，更早的每月僅保留一筆，超過一年的自動刪除。'
         return `
             <!-- Backup -->
-            <div class="bg-wabi-surface rounded-xl p-4 space-y-3">
+            <div class="wabi-card p-4 sm:p-5 space-y-3">
                 <h3 class="text-wabi-primary text-base font-bold">雲端備份</h3>
                 <p class="text-xs text-wabi-text-secondary">
                     上次備份：${lastBackupLabel}（${channelName}）
@@ -478,7 +485,7 @@ export class SyncSettingsPage {
             </div>
 
             <!-- Multi-device Sync -->
-            <div class="bg-wabi-surface rounded-xl p-4 space-y-3">
+            <div class="wabi-card p-4 sm:p-5 space-y-3">
                 <h3 class="text-wabi-primary text-base font-bold">多裝置同步(Beta)</h3>
                 <div class="flex items-center justify-between">
                     <div>

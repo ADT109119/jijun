@@ -200,7 +200,7 @@ describe('SyncSettingsPage - renderModeSelector', () => {
         expect(html).toContain('id="sync-mode-official"')
         expect(html).toContain('id="sync-mode-selfhost"')
         const officialTab = html.split('id="sync-mode-official"')[1].split('id="sync-mode-selfhost"')[0]
-        expect(officialTab).toContain('bg-wabi-primary')
+        expect(officialTab).toContain('wabi-pill-active')
     })
 
     it('官方已登入且非 selfhost → 官方 tab 亮綠點', () => {
@@ -208,22 +208,22 @@ describe('SyncSettingsPage - renderModeSelector', () => {
         // 綠點 span 只應出現在官方 tab（官方連線中），selfhost tab 無
         const officialTab = html.split('id="sync-mode-official"')[1].split('id="sync-mode-selfhost"')[0]
         const selfhostTab = html.split('id="sync-mode-selfhost"')[1].split('</div>')[0]
-        expect(officialTab).toContain('bg-green-400')
-        expect(selfhostTab).not.toContain('bg-green-400')
+        expect(officialTab).toContain('bg-emerald-400')
+        expect(selfhostTab).not.toContain('bg-emerald-400')
     })
 
     it('selfhost 模式 → selfhost tab 亮綠點、官方 tab 不亮（互斥通道）', () => {
         const html = page.renderModeSelector('selfhost', true, false)
         const officialTab = html.split('id="sync-mode-official"')[1].split('id="sync-mode-selfhost"')[0]
         const selfhostTab = html.split('id="sync-mode-selfhost"')[1].split('</div>')[0]
-        expect(officialTab).not.toContain('bg-green-400')
-        expect(selfhostTab).toContain('bg-green-400')
+        expect(officialTab).not.toContain('bg-emerald-400')
+        expect(selfhostTab).toContain('bg-emerald-400')
     })
 
     it('selfhost 模式 + 同時有 Google token → 官方 tab 仍不亮（isSelfHostMode 優先）', () => {
         const html = page.renderModeSelector('selfhost', true, true)
         const officialTab = html.split('id="sync-mode-official"')[1].split('id="sync-mode-selfhost"')[0]
-        expect(officialTab).not.toContain('bg-green-400')
+        expect(officialTab).not.toContain('bg-emerald-400')
     })
 })
 
@@ -595,7 +595,7 @@ describe('SyncSettingsPage - render() 整合', () => {
         const ctx = makeCtx({ selfHost: true })
         await ctx.render()
         const btn = document.getElementById('sync-mode-selfhost')
-        expect(btn.className).toContain('bg-wabi-primary')
+        expect(btn.className).toContain('wabi-pill-active')
         expect(ctx.page.activeMode).toBe('selfhost')
     })
 

@@ -10,11 +10,89 @@
 @import '../fonts/fonts.css';
 @import './tailwind.css';
 
+html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: none;
+    overflow-x: clip;
+}
+
 body {
     font-family: 'Inter', 'Noto Sans TC', sans-serif;
     padding-top: env(safe-area-inset-top, 0px); /* 避開系統狀態列 */
     padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); /* Space for bottom navigation + safe area */
-    background-color: #f5f5f3; /* wabi-bg */
+    background-color: #f7f7f4; /* wabi-bg */
+    overflow-x: clip;
+    overscroll-behavior-y: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+}
+
+/* 原生 App 互動手感：防止長按選取 UI 標籤、消除雙擊縮放延遲、微妙按壓回饋 */
+button,
+a,
+[role="button"],
+.nav-item,
+.category-button,
+.period-btn,
+.type-btn,
+.theme-mode-btn,
+.debt-add-type-btn,
+.inst-type-btn {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.period-btn,
+.type-btn,
+.theme-mode-btn,
+.debt-add-type-btn,
+.inst-type-btn {
+    white-space: nowrap;
+    transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1), background-color 0.15s ease, color 0.15s ease;
+}
+
+.period-btn:active,
+.type-btn:active,
+.theme-mode-btn:active,
+.debt-add-type-btn:active,
+.inst-type-btn:active,
+.category-button:active {
+    transform: scale(0.96);
+}
+
+.nav-item {
+    transition: color 0.15s ease, transform 0.12s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.nav-item:active {
+    transform: scale(0.94);
+}
+
+/* 隱藏水平篩選列與標籤列的桌面捲軸，保留原生流暢滑動 */
+.no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+/* 金額與數字等寬對齊，切換月份或計算時不跳動 */
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
 }
 
 @media (min-width: 768px) {
@@ -53,6 +131,9 @@ select option {
 /* Bottom Navigation active state */
 .nav-item.active {
     color: rgb(var(--theme-primary));
+}
+.nav-item.active span {
+    font-weight: 600;
 }
 
 /* Add Record Page - Keyboard button active state */
@@ -606,4 +687,72 @@ body.has-offline-banner #toast {
 
 .dark .gemini-rainbow-modal-body {
     background-color: rgba(30, 41, 59, 0.92);
+}
+
+
+/* ==================== Refined Wabi Native Design System ==================== */
+/* 柔和立體白卡、膠囊分頁切換、淡色語意卡片、虛線導引線（相容深色與自訂主題） */
+.wabi-card {
+    background-color: rgb(var(--theme-surface, 255 255 255));
+    border: 1px solid rgb(var(--theme-border, 226 232 240) / 0.55);
+    box-shadow: 0 4px 16px -4px rgba(31, 45, 51, 0.05), 0 1px 3px rgba(31, 45, 51, 0.03);
+    border-radius: 1.25rem;
+}
+
+.dark .wabi-card {
+    border-color: rgb(var(--theme-border, 51 65 85) / 0.75);
+    box-shadow: 0 6px 20px -6px rgba(0, 0, 0, 0.35);
+}
+
+.wabi-segmented {
+    background-color: rgb(var(--theme-border, 226 232 240) / 0.55);
+    border-radius: 9999px;
+    padding: 0.25rem;
+}
+
+.dark .wabi-segmented {
+    background-color: rgb(var(--theme-surface, 30 41 59) / 0.9);
+    border: 1px solid rgb(var(--theme-border, 51 65 85) / 0.7);
+}
+
+.wabi-pill-active {
+    background-color: rgb(var(--theme-primary, 51 74 82)) !important;
+    color: rgb(var(--theme-surface, 255 255 255)) !important;
+    border-radius: 9999px !important;
+    box-shadow: 0 2px 6px rgba(31, 45, 51, 0.16);
+    font-weight: 600;
+}
+
+.wabi-tint-income {
+    background-color: rgb(var(--theme-income, 106 156 137) / 0.12);
+    border: 1px solid rgb(var(--theme-income, 106 156 137) / 0.16);
+    border-radius: 1.125rem;
+}
+
+.wabi-tint-expense {
+    background-color: rgb(var(--theme-expense, 185 90 90) / 0.10);
+    border: 1px solid rgb(var(--theme-expense, 185 90 90) / 0.16);
+    border-radius: 1.125rem;
+}
+
+.wabi-tint-info {
+    background-color: rgb(var(--theme-income, 106 156 137) / 0.11);
+    border: 1px solid rgb(var(--theme-income, 106 156 137) / 0.16);
+    border-radius: 0.875rem;
+}
+
+.wabi-fab-shadow {
+    box-shadow: 0 8px 20px -4px rgb(var(--theme-accent, 226 182 122) / 0.6), 0 2px 6px rgba(31, 45, 51, 0.12);
+}
+
+.legend-leader {
+    flex: 1 1 auto;
+    min-width: 1rem;
+    border-bottom: 1.5px dotted rgb(var(--theme-border, 203 213 225) / 0.85);
+    margin: 0 0.5rem 0.25rem;
+}
+
+.scroll-fade-right {
+    -webkit-mask-image: linear-gradient(to right, black 90%, transparent 100%);
+    mask-image: linear-gradient(to right, black 90%, transparent 100%);
 }

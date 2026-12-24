@@ -18,13 +18,12 @@ export class ComparisonPage {
         this.destroy()
         this.app.appContainer.innerHTML = `
             <div class="page active max-w-3xl mx-auto">
-                <header class="sticky top-0 z-10 flex shrink-0 items-center justify-between p-4 bg-wabi-bg/80 backdrop-blur-sm border-b border-wabi-border">
-                    <a href="#stats" class="flex items-center gap-1 text-wabi-text-secondary hover:text-wabi-primary transition-colors">
-                        <i class="fa-solid fa-arrow-left"></i>
-                        <span class="text-sm">返回</span>
+                <header class="sticky top-0 z-10 flex shrink-0 items-center justify-between p-4 pb-3 bg-wabi-bg/90 backdrop-blur-md border-b border-wabi-border/60">
+                    <a href="#stats" class="size-9 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-primary/5 transition-colors" aria-label="返回收支分析">
+                        <i class="fa-solid fa-arrow-left text-lg"></i>
                     </a>
                     <h1 class="text-lg font-bold text-wabi-primary flex-1 text-center">跨月比較報表</h1>
-                    <div class="w-8"></div>
+                    <div class="w-9"></div>
                 </header>
                 <main class="flex-1 p-4 pb-24">
                     <div id="comparison-container"></div>
@@ -76,54 +75,57 @@ export class ComparisonPage {
             contacts.length > 0
                 ? `
             <!-- Contact (對象) filter -->
-            <div class="mb-4">
-                <label for="comp-contact-filter" class="text-sm text-wabi-text-secondary">對象</label>
-                <select id="comp-contact-filter" class="w-full mt-1 p-2 rounded-lg border-wabi-border bg-wabi-surface focus:ring-wabi-accent focus:border-wabi-accent">
+            <div class="wabi-card p-3.5 mb-4">
+                <label for="comp-contact-filter" class="flex items-center gap-1.5 text-xs font-medium text-wabi-text-secondary mb-1.5">
+                    <i class="fa-solid fa-user-tag text-wabi-primary/70"></i>
+                    <span>對象篩選</span>
+                </label>
+                <select id="comp-contact-filter" class="w-full px-3 py-2 rounded-xl border border-wabi-border/80 bg-wabi-bg/70 text-sm text-wabi-text-primary focus:ring-2 focus:ring-wabi-primary/25 focus:border-wabi-primary transition-all">
                     <option value="all">所有對象</option>
                     ${contactFilterOptions}
                 </select>
-                <p class="text-xs text-wabi-text-secondary mt-1">僅比較與該對象欠款相關的紀錄</p>
+                <p class="text-[11px] text-wabi-text-secondary mt-1">僅比較與該對象欠款相關的紀錄</p>
             </div>
                 `
                 : ''
 
         container.innerHTML = `
             <!-- 使用說明 -->
-            <div class="p-4 rounded-xl bg-wabi-accent/10 border border-wabi-accent/30 mb-6">
-                <p class="text-sm text-wabi-text-primary font-bold mb-1"><i class="fa-solid fa-lightbulb text-yellow-500 mr-1"></i>使用說明</p>
-                <p class="text-xs text-wabi-text-secondary">選擇 2-4 個月或年度，系統會自動計算各期間的收支、分類對比以及同比/環比變化。</p>
+            <div class="wabi-tint-info flex items-start gap-2.5 p-3.5 mb-5">
+                <i class="fa-solid fa-lightbulb text-wabi-income mt-0.5 shrink-0"></i>
+                <p class="text-xs text-wabi-primary leading-relaxed">選擇 2–4 個月或年度，系統會自動計算各期間的收支、分類對比以及同比／環比變化。</p>
             </div>
 
             <!-- Period type selector -->
-            <div class="flex h-10 w-full items-center justify-center rounded-lg bg-gray-200/50 p-1 mb-4">
-                <button id="comp-period-month" class="period-type-btn flex-1 h-full rounded-md px-2 text-sm font-medium bg-wabi-surface text-wabi-primary shadow-sm">按月</button>
-                <button id="comp-period-year" class="period-type-btn flex-1 h-full rounded-md px-2 text-sm font-medium text-wabi-text-secondary">按年</button>
+            <div class="wabi-segmented flex h-11 w-full items-center justify-center mb-4">
+                <button id="comp-period-month" class="period-type-btn flex-1 h-full rounded-full px-2 text-sm font-medium wabi-pill-active whitespace-nowrap">按月</button>
+                <button id="comp-period-year" class="period-type-btn flex-1 h-full rounded-full px-2 text-sm font-medium text-wabi-text-secondary whitespace-nowrap">按年</button>
             </div>
 
             <!-- Period selection (checkboxes) -->
-            <div id="comp-period-selection" class="mb-6">
-                <p class="text-sm text-wabi-text-secondary mb-2">選擇 2-4 個期間（已選 <span id="comp-selected-count">0</span>/4）</p>
+            <div id="comp-period-selection" class="wabi-card p-4 mb-4">
+                <p class="text-xs font-medium text-wabi-text-secondary mb-2.5">選擇 2–4 個期間（已選 <span id="comp-selected-count" class="font-bold text-wabi-primary tabular-nums">0</span>/4）</p>
                 <div id="comp-checkboxes" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 </div>
             </div>
 
             <!-- 快捷按鈕：與去年同月比較 -->
-            <button id="comp-lastyear-btn" class="w-full py-2 rounded-xl bg-wabi-surface border border-wabi-border text-sm font-medium mb-3 hover:bg-wabi-accent/10 transition-colors">
-                <i class="fa-solid fa-calendar-days mr-1"></i> 一鍵比較去年同月（今年 + 去年）
+            <button id="comp-lastyear-btn" class="wabi-card w-full py-2.5 px-4 text-sm font-medium text-wabi-primary mb-4 hover:bg-wabi-primary/[0.03] active:scale-[0.99] transition-all">
+                <i class="fa-solid fa-calendar-days mr-1.5 text-wabi-income"></i>一鍵比較去年同月（今年 + 去年）
             </button>
 
             <!-- Type filter toggle -->
-            <div class="flex h-10 w-full items-center justify-center rounded-lg bg-gray-200/50 p-1 mb-4">
-                <button id="comp-filter-all" class="type-filter-btn flex-1 h-full rounded-md px-2 text-sm font-medium bg-wabi-surface text-wabi-primary shadow-sm">全部</button>
-                <button id="comp-filter-income" class="type-filter-btn flex-1 h-full rounded-md px-2 text-sm font-medium text-wabi-text-secondary">僅收入</button>
-                <button id="comp-filter-expense" class="type-filter-btn flex-1 h-full rounded-md px-2 text-sm font-medium text-wabi-text-secondary">僅支出</button>
+            <div class="wabi-segmented flex h-11 w-full items-center justify-center mb-4">
+                <button id="comp-filter-all" class="type-filter-btn flex-1 h-full rounded-full px-2 text-sm font-medium wabi-pill-active whitespace-nowrap">全部</button>
+                <button id="comp-filter-income" class="type-filter-btn flex-1 h-full rounded-full px-2 text-sm font-medium text-wabi-text-secondary whitespace-nowrap">僅收入</button>
+                <button id="comp-filter-expense" class="type-filter-btn flex-1 h-full rounded-full px-2 text-sm font-medium text-wabi-text-secondary whitespace-nowrap">僅支出</button>
             </div>
 
             ${contactFilterHTML}
 
             <!-- Compare button -->
-            <button id="comp-run-btn" class="w-full py-3 rounded-xl bg-wabi-accent text-white font-bold mb-6 disabled:opacity-50 disabled:cursor-not-allowed">
-                <i class="fa-solid fa-code-compare mr-1"></i> 開始比較
+            <button id="comp-run-btn" class="w-full py-3 rounded-2xl bg-wabi-accent text-wabi-primary font-bold shadow-sm active:scale-[0.99] transition-all mb-6 disabled:opacity-50 disabled:cursor-not-allowed">
+                <i class="fa-solid fa-code-compare mr-1.5"></i>開始比較
             </button>
 
             <!-- Results -->
@@ -221,18 +223,10 @@ export class ComparisonPage {
                 }
                 periodTypeBtns.forEach(b => {
                     if (b === btn) {
-                        b.classList.add(
-                            'bg-wabi-surface',
-                            'text-wabi-primary',
-                            'shadow-sm'
-                        )
+                        b.classList.add('wabi-pill-active')
                         b.classList.remove('text-wabi-text-secondary')
                     } else {
-                        b.classList.remove(
-                            'bg-wabi-surface',
-                            'text-wabi-primary',
-                            'shadow-sm'
-                        )
+                        b.classList.remove('wabi-pill-active')
                         b.classList.add('text-wabi-text-secondary')
                     }
                 })
@@ -252,18 +246,10 @@ export class ComparisonPage {
                           : 'expense'
                 typeFilterBtns.forEach(b => {
                     if (b === btn) {
-                        b.classList.add(
-                            'bg-wabi-surface',
-                            'text-wabi-primary',
-                            'shadow-sm'
-                        )
+                        b.classList.add('wabi-pill-active')
                         b.classList.remove('text-wabi-text-secondary')
                     } else {
-                        b.classList.remove(
-                            'bg-wabi-surface',
-                            'text-wabi-primary',
-                            'shadow-sm'
-                        )
+                        b.classList.remove('wabi-pill-active')
                         b.classList.add('text-wabi-text-secondary')
                     }
                 })

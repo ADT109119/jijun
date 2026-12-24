@@ -115,7 +115,7 @@ export class PreferencesPage {
                         </div>
 
                         <!-- Low Balance Warning Toggle -->
-                        <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between">
+                        <div class="w-full flex items-center gap-4 bg-transparent px-4 py-3.5 border-t border-wabi-border/60 justify-between">
                             <div class="flex items-center gap-4">
                                 <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
                                     <i class="fa-solid fa-triangle-exclamation"></i>
@@ -136,7 +136,7 @@ export class PreferencesPage {
                         </div>
 
                         <!-- Calendar Bill Dots Toggle -->
-                        <div class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between">
+                        <div class="w-full flex items-center gap-4 bg-transparent px-4 py-3.5 border-t border-wabi-border/60 justify-between">
                             <div class="flex items-center gap-4">
                                 <div class="text-wabi-primary flex items-center justify-center rounded-lg bg-wabi-primary/10 shrink-0 size-10">
                                     <i class="fa-solid fa-calendar-day"></i>

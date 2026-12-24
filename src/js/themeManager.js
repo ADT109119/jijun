@@ -397,7 +397,7 @@ export class ThemeManager {
 
         // 更新 meta theme-color
         const themeBg =
-            theme?.colors?.['wabi-bg'] || (isDark ? '#0f172a' : '#f5f5f3')
+            theme?.colors?.['wabi-bg'] || (isDark ? '#0f172a' : '#f7f7f4')
         this.updateMetaThemeColor(themeBg)
 
         // Apply Icon Replacements
@@ -419,7 +419,7 @@ export class ThemeManager {
         if (typeof document !== 'undefined') {
             document.documentElement.classList.remove('dark')
         }
-        this.updateMetaThemeColor('#f5f5f3')
+        this.updateMetaThemeColor('#f7f7f4')
         this.stopIconObserver()
         this.clearReplacedIcons()
     }

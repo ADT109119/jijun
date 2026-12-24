@@ -14,11 +14,11 @@ export class RecordsPage {
             <div class="page active p-4 pb-24 md:pb-8 max-w-3xl mx-auto">
                 <!-- Header -->
                 <div class="flex items-center pb-2 justify-between">
-                    <button id="prev-period-btn" class="w-10 h-10 flex items-center justify-center text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-bg rounded-full transition-colors">
+                    <button id="prev-period-btn" class="w-10 h-10 shrink-0 flex items-center justify-center text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-bg rounded-full transition-colors">
                         <i class="fa-solid fa-chevron-left"></i>
                     </button>
-                    <h1 id="records-header-title" class="text-wabi-primary text-lg font-bold text-center flex-1 cursor-pointer hover:bg-wabi-bg py-1 rounded transition-colors mx-2"></h1>
-                    <button id="next-period-btn" class="w-10 h-10 flex items-center justify-center text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-bg rounded-full transition-colors">
+                    <h1 id="records-header-title" class="text-wabi-primary text-lg font-bold text-center flex-1 min-w-0 truncate whitespace-nowrap tabular-nums cursor-pointer hover:bg-wabi-bg py-1 rounded-lg transition-colors mx-2"></h1>
+                    <button id="next-period-btn" class="w-10 h-10 shrink-0 flex items-center justify-center text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-bg rounded-full transition-colors">
                         <i class="fa-solid fa-chevron-right"></i>
                     </button>
                 </div>
@@ -33,47 +33,47 @@ export class RecordsPage {
                 </div>
 
                 <!-- Period Filter (Date Filter) - New Row -->
-                <div id="records-period-filter" class="flex h-10 w-full items-center justify-center rounded-lg bg-gray-200/50 p-1 mb-4">
-                    <button data-period="week" class="period-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium text-wabi-text-secondary">週</button>
-                    <button data-period="month" class="period-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium bg-wabi-surface text-wabi-primary shadow-sm">月</button>
-                    <button data-period="year" class="period-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium text-wabi-text-secondary">年</button>
-                    <button data-period="custom" class="period-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium text-wabi-text-secondary">自訂</button>
+                <div id="records-period-filter" class="wabi-segmented flex h-11 w-full items-center justify-center mb-3">
+                    <button data-period="week" class="period-btn flex-1 h-full rounded-full px-3 py-1 text-sm font-medium text-wabi-text-secondary">週</button>
+                    <button data-period="month" class="period-btn flex-1 h-full rounded-full px-3 py-1 text-sm font-medium wabi-pill-active">月</button>
+                    <button data-period="year" class="period-btn flex-1 h-full rounded-full px-3 py-1 text-sm font-medium text-wabi-text-secondary">年</button>
+                    <button data-period="custom" class="period-btn flex-1 h-full rounded-full px-3 py-1 text-sm font-medium text-wabi-text-secondary">自訂</button>
                 </div>
 
                 <!-- Type & Category Filters -->
-                <div class="flex gap-2 py-2 overflow-x-auto">
-                    <div id="records-type-filter" class="flex items-center justify-center rounded-lg bg-gray-200/50 p-1">
-                        <button data-type="all" class="type-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium bg-wabi-surface text-wabi-primary shadow-sm">全部</button>
-                        <button data-type="expense" class="type-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium text-wabi-text-secondary">支出</button>
-                        <button data-type="income" class="type-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium text-wabi-text-secondary">收入</button>
+                <div class="flex items-center gap-2 py-1.5 pr-4 overflow-x-auto no-scrollbar scroll-fade-right">
+                    <div id="records-type-filter" class="wabi-segmented flex shrink-0 items-center justify-center">
+                        <button data-type="all" class="type-btn h-full rounded-full px-3 py-1 text-sm font-medium whitespace-nowrap wabi-pill-active">全部</button>
+                        <button data-type="expense" class="type-btn h-full rounded-full px-3 py-1 text-sm font-medium whitespace-nowrap text-wabi-text-secondary">支出</button>
+                        <button data-type="income" class="type-btn h-full rounded-full px-3 py-1 text-sm font-medium whitespace-nowrap text-wabi-text-secondary">收入</button>
                     </div>
-                    <button id="records-category-filter-btn" class="h-9 shrink-0 flex items-center justify-center gap-x-1.5 rounded-full bg-wabi-surface px-4 border border-wabi-border">
-                        <p class="text-wabi-text-primary text-sm font-medium leading-normal">類別</p>
+                    <button id="records-category-filter-btn" class="h-9 shrink-0 flex items-center justify-center gap-x-1.5 rounded-full bg-wabi-surface px-3.5 border border-wabi-border/70 shadow-sm whitespace-nowrap active:scale-95 transition-transform">
+                        <p class="text-wabi-text-primary text-sm font-medium leading-normal whitespace-nowrap">類別</p>
                         <i class="fa-solid fa-chevron-down text-xs text-wabi-text-secondary"></i>
                     </button>
-                    <button id="records-account-filter-btn" class="h-9 shrink-0 flex items-center justify-center gap-x-1.5 rounded-full bg-wabi-surface px-4 border border-wabi-border hidden">
-                        <p class="text-wabi-text-primary text-sm font-medium leading-normal">帳戶</p>
+                    <button id="records-account-filter-btn" class="h-9 shrink-0 flex items-center justify-center gap-x-1.5 rounded-full bg-wabi-surface px-3.5 border border-wabi-border/70 shadow-sm whitespace-nowrap active:scale-95 transition-transform hidden">
+                        <p class="text-wabi-text-primary text-sm font-medium leading-normal whitespace-nowrap">帳戶</p>
                         <i class="fa-solid fa-chevron-down text-xs text-wabi-text-secondary"></i>
                     </button>
-                    <button id="records-fields-btn" class="h-9 shrink-0 flex items-center justify-center gap-x-1.5 rounded-full bg-wabi-surface px-4 border border-wabi-border">
-                        <p class="text-wabi-text-primary text-sm font-medium leading-normal">欄位</p>
+                    <button id="records-fields-btn" class="h-9 shrink-0 flex items-center justify-center gap-x-1.5 rounded-full bg-wabi-surface px-3.5 border border-wabi-border/70 shadow-sm whitespace-nowrap active:scale-95 transition-transform">
+                        <p class="text-wabi-text-primary text-sm font-medium leading-normal whitespace-nowrap">欄位</p>
                         <i class="fa-solid fa-chevron-down text-xs text-wabi-text-secondary"></i>
                     </button>
                 </div>
 
                 <!-- Summary Cards -->
-                <div class="grid grid-cols-3 gap-3 my-4">
-                    <div class="bg-wabi-surface p-3 rounded-lg shadow-sm border border-wabi-border text-center">
-                        <div class="text-sm text-wabi-text-secondary">筆數</div>
-                        <div id="record-count" class="text-lg font-bold text-wabi-primary">0</div>
+                <div class="grid grid-cols-3 gap-2.5 my-4">
+                    <div class="wabi-card p-3 text-center min-w-0">
+                        <div class="text-xs text-wabi-text-secondary whitespace-nowrap">筆數</div>
+                        <div id="record-count" class="text-base sm:text-lg font-bold text-wabi-primary tabular-nums whitespace-nowrap truncate mt-0.5">0</div>
                     </div>
-                    <div class="bg-wabi-surface p-3 rounded-lg shadow-sm border border-wabi-border text-center">
-                        <div class="text-sm text-wabi-income">收入</div>
-                        <div id="total-income" class="text-lg font-bold text-wabi-income">$0</div>
+                    <div class="wabi-tint-income p-3 text-center min-w-0">
+                        <div class="text-xs text-wabi-income font-medium whitespace-nowrap">收入</div>
+                        <div id="total-income" class="text-base sm:text-lg font-bold text-wabi-text-primary tabular-nums whitespace-nowrap truncate mt-0.5">$0</div>
                     </div>
-                    <div class="bg-wabi-surface p-3 rounded-lg shadow-sm border border-wabi-border text-center">
-                        <div class="text-sm text-wabi-expense">支出</div>
-                        <div id="total-expense" class="text-lg font-bold text-wabi-expense">$0</div>
+                    <div class="wabi-tint-expense p-3 text-center min-w-0">
+                        <div class="text-xs text-wabi-expense font-medium whitespace-nowrap">支出</div>
+                        <div id="total-expense" class="text-base sm:text-lg font-bold text-wabi-text-primary tabular-nums whitespace-nowrap truncate mt-0.5">$0</div>
                     </div>
                 </div>
 

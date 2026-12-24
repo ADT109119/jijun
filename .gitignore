@@ -32,8 +32,10 @@ android/capacitor-cordova-android-plugins/build/
 *.apk
 *.aab
 *.keystore
+*.jks
+android/keystore.properties
 
 .worktrees/
 
-# ¥»¦a³W¹º¤å¥ó¡]¤£¤W¶Ç¡^
+# æœ¬åœ°è¦åŠƒæ–‡ä»¶ï¼ˆä¸ä¸Šå‚³ï¼‰
 docs/superpowers/

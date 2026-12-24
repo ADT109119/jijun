@@ -251,7 +251,7 @@ describe('Theme Modes & System Appearance', () => {
 
         await tm.setThemeMode(THEME_MODES.LIGHT)
         meta = document.querySelector('meta[name="theme-color"]')
-        expect(meta.getAttribute('content')).toBe('#f5f5f3')
+        expect(meta.getAttribute('content')).toBe('#f7f7f4')
     })
 })
 

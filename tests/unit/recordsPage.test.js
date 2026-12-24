@@ -64,8 +64,8 @@ describe('RecordsPage.render() — 頁面骨架', () => {
         const filter = page.app.appContainer.querySelector('#records-period-filter')
         const btns = [...filter.querySelectorAll('.period-btn')]
         expect(btns.map(b => b.dataset.period)).toEqual(['week', 'month', 'year', 'custom'])
-        expect(btns[1].classList.contains('bg-wabi-surface')).toBe(true) // 預設月
-        expect(btns[0].classList.contains('bg-wabi-surface')).toBe(false)
+        expect(btns[1].classList.contains('wabi-pill-active')).toBe(true) // 預設月
+        expect(btns[0].classList.contains('wabi-pill-active')).toBe(false)
     })
 
     it('渲染類型篩選（全部/支出/收入）且預設「全部」active', async () => {
@@ -73,7 +73,7 @@ describe('RecordsPage.render() — 頁面骨架', () => {
         await page.render()
         const btns = [...page.app.appContainer.querySelectorAll('#records-type-filter .type-btn')]
         expect(btns.map(b => b.dataset.type)).toEqual(['all', 'expense', 'income'])
-        expect(btns[0].classList.contains('bg-wabi-surface')).toBe(true)
+        expect(btns[0].classList.contains('wabi-pill-active')).toBe(true)
     })
 
     it('渲染分類/帳戶/欄位三個篩選按鈕', async () => {

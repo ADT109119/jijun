@@ -136,41 +136,40 @@ export class RetirementPage {
 
         this.app.appContainer.innerHTML = `
             <div class="page active max-w-3xl mx-auto">
-                <header class="sticky top-0 z-10 flex shrink-0 items-center justify-between p-4 bg-wabi-bg/80 backdrop-blur-sm border-b border-wabi-border">
-                    <a href="#stats" class="flex items-center gap-1 text-wabi-text-secondary hover:text-wabi-primary transition-colors">
-                        <i class="fa-solid fa-arrow-left"></i>
-                        <span class="text-sm">返回</span>
+                <header class="sticky top-0 z-10 flex shrink-0 items-center justify-between p-4 pb-3 bg-wabi-bg/90 backdrop-blur-md border-b border-wabi-border/60">
+                    <a href="#stats" class="size-9 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-primary/5 transition-colors" aria-label="返回收支分析">
+                        <i class="fa-solid fa-arrow-left text-lg"></i>
                     </a>
                     <h1 class="text-lg font-bold text-wabi-primary flex-1 text-center">退休分析</h1>
-                    <div class="w-8"></div>
+                    <div class="w-9"></div>
                 </header>
                 <main class="flex-1 p-4 pb-24">
-                    <div class="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
-                        <p class="text-xs text-amber-600 dark:text-amber-500">
-                            <i class="fa-solid fa-flask mr-1"></i>實驗性功能：結果為統計估算，非投資建議。採用可重現亂數種子，同參數必得同結果。
+                    <div class="mb-4 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20">
+                        <p class="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
+                            <i class="fa-solid fa-flask mr-1.5"></i>實驗性功能：結果為統計估算，非投資建議。採用可重現亂數種子，同參數必得同結果。
                         </p>
                     </div>
 
                     <!-- 參數表單 -->
-                    <div class="p-4 rounded-xl bg-wabi-surface border border-wabi-border mb-4">
-                        <div class="flex items-center justify-between mb-3">
-                            <h2 class="text-sm font-bold text-wabi-text-primary">模擬參數</h2>
+                    <div class="wabi-card p-4 sm:p-5 mb-5">
+                        <div class="flex items-center justify-between mb-3.5 gap-2">
+                            <h2 class="text-sm font-bold text-wabi-primary">模擬參數</h2>
                             <button type="button" id="retirement-prefill"
-                                class="text-xs px-3 py-1.5 rounded-lg bg-wabi-accent/10 text-wabi-accent border border-wabi-accent/30 hover:bg-wabi-accent/20 transition-colors">
+                                class="text-xs font-medium px-3 py-1.5 rounded-full bg-wabi-accent/15 text-amber-800 dark:text-amber-300 hover:bg-wabi-accent/25 transition-colors whitespace-nowrap shrink-0">
                                 <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>以目前資料預填
                             </button>
                         </div>
 
                         <!-- 報酬模型切換（#AB1-HIST：常態抽樣 vs 歷史重演） -->
-                        <div class="mb-3">
+                        <div class="mb-4">
                             <span class="text-xs text-wabi-text-secondary block mb-1.5">報酬模型</span>
-                            <div id="ret-model-toggle" class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-wabi-bg border border-wabi-border" role="group" aria-label="報酬模型">
+                            <div id="ret-model-toggle" class="wabi-segmented grid grid-cols-2 gap-1" role="group" aria-label="報酬模型">
                                 <button type="button" id="ret-model-normal" data-return-model="normal" aria-pressed="true"
-                                    class="ret-model-btn py-2 px-3 rounded-md text-xs font-bold bg-wabi-surface text-wabi-primary shadow-sm transition-all">
+                                    class="ret-model-btn py-2 px-2.5 rounded-full text-xs font-semibold wabi-pill-active transition-all whitespace-nowrap">
                                     常態抽樣（i.i.d.）
                                 </button>
                                 <button type="button" id="ret-model-historical" data-return-model="historical" aria-pressed="false"
-                                    class="ret-model-btn py-2 px-3 rounded-md text-xs font-medium text-wabi-text-secondary hover:text-wabi-primary transition-all">
+                                    class="ret-model-btn py-2 px-2.5 rounded-full text-xs font-medium text-wabi-text-secondary hover:text-wabi-primary transition-all whitespace-nowrap">
                                     歷史重演（區塊抽樣）
                                 </button>
                             </div>
@@ -375,23 +374,13 @@ export class RetirementPage {
             const isActive = btn.dataset.returnModel === this.returnModel
             btn.setAttribute('aria-pressed', isActive ? 'true' : 'false')
             if (isActive) {
-                btn.classList.add(
-                    'bg-wabi-surface',
-                    'text-wabi-primary',
-                    'shadow-sm',
-                    'font-bold'
-                )
+                btn.classList.add('wabi-pill-active')
                 btn.classList.remove(
                     'text-wabi-text-secondary',
                     'font-medium'
                 )
             } else {
-                btn.classList.remove(
-                    'bg-wabi-surface',
-                    'text-wabi-primary',
-                    'shadow-sm',
-                    'font-bold'
-                )
+                btn.classList.remove('wabi-pill-active')
                 btn.classList.add('text-wabi-text-secondary', 'font-medium')
             }
         })

@@ -1,5 +1,15 @@
 // 版本更新日誌模組
 export const CHANGELOG = {
+    '2.1.9.8': {
+        date: '2026-12-24',
+        title: '介面與操作手感升級',
+        improvements: [
+            '優化: 整體介面與操作手感升級 — 卡片與按鈕更俐落好按，大金額會自動縮小字體，使用起來更像原生 App。',
+            '優化: 統計頁更好閱讀 — 打開統計頁就能直接看到收支總覽與圓餅圖，各分類佔比一眼看懂。',
+            '優化: 帳本與雲端同步頁面整理 — 版面更清爽，帳本狀態與按鈕位置更清楚。',
+            '優化: 隱私權政策更新 — 補充 Android 本機儲存與掃碼相機權限說明。',
+        ],
+    },
     '2.1.9.7': {
         date: '2026-12-23',
         title: 'Android 桌面小工具全面升級、原生 SQLite 持久化儲存與多項穩定性修復',
@@ -1245,7 +1255,7 @@ export class ChangelogManager {
     constructor() {
         // 從瀏覽器存儲中讀取當前版本，如果沒有則使用預設值
         this.currentVersion =
-            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.7')
+            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.8')
     }
 
     // 獲取當前版本資訊

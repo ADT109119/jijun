@@ -112,7 +112,7 @@ describe('RecordsListManager - 明細預設時間範圍', () => {
         expect(
             container
                 .querySelector('.period-btn[data-period="month"]')
-                .classList.contains('bg-wabi-surface')
+                .classList.contains('wabi-pill-active')
         ).toBe(true)
     })
 
@@ -127,7 +127,7 @@ describe('RecordsListManager - 明細預設時間範圍', () => {
         expect(
             container
                 .querySelector('.period-btn[data-period="week"]')
-                .classList.contains('bg-wabi-surface')
+                .classList.contains('wabi-pill-active')
         ).toBe(true)
     })
 
@@ -142,7 +142,7 @@ describe('RecordsListManager - 明細預設時間範圍', () => {
         expect(
             container
                 .querySelector('.period-btn[data-period="custom"]')
-                .classList.contains('bg-wabi-surface')
+                .classList.contains('wabi-pill-active')
         ).toBe(true)
     })
 
@@ -156,7 +156,7 @@ describe('RecordsListManager - 明細預設時間範圍', () => {
         expect(
             container
                 .querySelector('.period-btn[data-period="custom"]')
-                .classList.contains('bg-wabi-surface')
+                .classList.contains('wabi-pill-active')
         ).toBe(true)
     })
 
@@ -179,7 +179,7 @@ describe('RecordsListManager - 明細預設時間範圍', () => {
         expect(
             container
                 .querySelector('.period-btn[data-period="custom"]')
-                .classList.contains('bg-wabi-surface')
+                .classList.contains('wabi-pill-active')
         ).toBe(true)
     })
 

@@ -82,7 +82,7 @@ export default {
         extend: {
             colors: {
                 'wabi-bg':
-                    'rgb(var(--theme-bg, 245 245 243) / <alpha-value>)',
+                    'rgb(var(--theme-bg, 247 247 244) / <alpha-value>)',
                 'wabi-primary':
                     'rgb(var(--theme-primary, 51 74 82) / <alpha-value>)',
                 'wabi-expense':

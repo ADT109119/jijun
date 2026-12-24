@@ -1294,7 +1294,7 @@ export class EasyAccountingApp {
                     'fixed top-0 left-0 right-0 md:left-64 z-30 bg-amber-600 text-white text-xs py-1.5 px-3 shadow-md flex items-center justify-center gap-2'
                 banner.innerHTML =
                     '<i class="fa-solid fa-wifi fa-slash shrink-0"></i>' +
-                    '<span class="flex-1 text-center leading-snug">離線模式：資料安全存於本機，記帳照常可用（雲端同步暫停）</span>' +
+                    '<span class="flex-1 text-center leading-snug truncate">離線模式：資料存於本機，記帳照常可用</span>' +
                     '<button type="button" id="offline-banner-close" class="shrink-0 px-1.5 py-0.5 rounded hover:bg-black/15 focus:outline-none" aria-label="關閉離線提示"><i class="fa-solid fa-xmark"></i></button>'
                 document.body.prepend(banner)
 

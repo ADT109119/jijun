@@ -114,7 +114,7 @@ describe('LedgersPage - render()', () => {
 
     it('渲染帳本管理頁骨架：標題、新增、加入共用按鈕', async () => {
         await page.render()
-        expect(app.appContainer.textContent).toContain('帳本管理(Beta)')
+        expect(app.appContainer.textContent).toContain('帳本管理')
         expect(app.appContainer.querySelector('#add-ledger-btn')).not.toBeNull()
         expect(app.appContainer.querySelector('#join-ledger-btn')).not.toBeNull()
     })

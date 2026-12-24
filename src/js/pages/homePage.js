@@ -24,8 +24,8 @@ export class HomePage {
         this.app.appContainer.innerHTML = `
             <div class="page active p-4 pb-24 md:pb-8 max-w-3xl mx-auto">
                 <!-- Header -->
-                <div class="flex items-center justify-between mb-6">
-                    <button id="home-month-selector-btn" class="text-2xl font-bold text-wabi-primary bg-transparent border-0 focus:ring-0 flex items-center gap-2">
+                <div class="flex items-center justify-between gap-2 mb-5">
+                    <button id="home-month-selector-btn" class="text-2xl font-bold text-wabi-primary bg-transparent border-0 focus:ring-0 flex items-center gap-2 whitespace-nowrap shrink-0 tabular-nums">
                         <span id="home-month-display"></span>
                         <i class="fa-solid fa-chevron-down text-base"></i>
                     </button>
@@ -41,24 +41,30 @@ export class HomePage {
                         </button>`
                                 : ''
                         }
-                        <a href="#settings" class="text-wabi-text-secondary hover:text-wabi-primary">
+                        <a href="#settings" class="size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-primary/5 active:scale-95 transition-all shrink-0" aria-label="設定">
                             <i class="fa-solid fa-gear text-xl"></i>
                         </a>
                     </div>
                 </div>
 
                 <!-- Balance Card -->
-                <div class="bg-wabi-surface rounded-xl shadow-sm border border-wabi-border p-6 mb-8">
-                    <p class="text-center text-wabi-text-secondary text-base font-medium">本月結餘</p>
-                    <p id="home-balance" class="text-center text-wabi-primary text-4xl font-bold tracking-tight mt-1">$0</p>
-                    <div class="flex justify-around pt-6 mt-4 border-t border-wabi-border">
-                        <div class="text-center">
-                            <p class="text-sm text-wabi-text-secondary">總收入</p>
-                            <p id="home-income" class="text-lg font-bold text-wabi-income">$0</p>
+                <div class="wabi-card p-5 sm:p-6 mb-6">
+                    <p class="text-center text-wabi-text-secondary text-sm font-medium">本月結餘</p>
+                    <p id="home-balance" class="text-center text-wabi-primary text-4xl font-bold tracking-tight mt-1 tabular-nums whitespace-nowrap truncate">$0</p>
+                    <div class="grid grid-cols-2 gap-3 mt-5">
+                        <div class="wabi-tint-income px-3.5 py-3 min-w-0">
+                            <div class="flex items-center gap-1.5">
+                                <span class="size-4 rounded bg-wabi-income/20 text-wabi-income flex items-center justify-center text-[9px] shrink-0"><i class="fa-solid fa-arrow-trend-up"></i></span>
+                                <p class="text-xs text-wabi-text-secondary whitespace-nowrap">總收入</p>
+                            </div>
+                            <p id="home-income" class="text-lg font-bold text-wabi-text-primary tabular-nums whitespace-nowrap truncate mt-1">$0</p>
                         </div>
-                        <div class="text-center">
-                            <p class="text-sm text-wabi-text-secondary">總支出</p>
-                            <p id="home-expense" class="text-lg font-bold text-wabi-expense">$0</p>
+                        <div class="wabi-tint-expense px-3.5 py-3 min-w-0">
+                            <div class="flex items-center gap-1.5">
+                                <span class="size-4 rounded bg-wabi-expense/20 text-wabi-expense flex items-center justify-center text-[9px] shrink-0"><i class="fa-solid fa-arrow-trend-down"></i></span>
+                                <p class="text-xs text-wabi-text-secondary whitespace-nowrap">總支出</p>
+                            </div>
+                            <p id="home-expense" class="text-lg font-bold text-wabi-text-primary tabular-nums whitespace-nowrap truncate mt-1">$0</p>
                         </div>
                     </div>
                 </div>
@@ -75,7 +81,7 @@ export class HomePage {
                 <!-- Plugin Widgets -->
                 <div class="flex items-center justify-between mb-2 mt-6">
                      <h3 class="text-sm font-bold text-wabi-text-secondary">小工具</h3>
-                     <button id="manage-widgets-btn" class="text-xs text-wabi-primary hover:underline bg-wabi-primary/10 px-2 py-1 rounded">
+                     <button id="manage-widgets-btn" class="text-xs text-wabi-primary hover:bg-wabi-primary/15 bg-wabi-primary/10 px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 transition-colors">
                         <i class="fa-solid fa-sort mr-1"></i>調整順序
                      </button>
                 </div>
@@ -85,7 +91,7 @@ export class HomePage {
                 <div class="mb-12">
                     <div class="flex justify-between items-center mb-4">
                         <h3 class="text-lg font-bold text-wabi-primary">最近紀錄</h3>
-                        <a href="#records" class="text-sm font-medium text-wabi-accent hover:underline">查看全部</a>
+                        <a href="#records" class="text-sm font-medium text-wabi-accent hover:underline whitespace-nowrap shrink-0">查看全部</a>
                     </div>
                     <div id="recent-records-container" class="space-y-2"></div>
                 </div>
@@ -259,9 +265,9 @@ export class HomePage {
                             <p class="font-medium text-wabi-text-primary truncate">${escapeHTML(name)}</p>
                             <p class="text-sm text-wabi-text-secondary line-clamp-2 break-all">${escapeHTML(record.description || '無備註')}</p>
                         </div>
-                        <div class="text-right">
-                            <p class="font-medium ${amountColor}">${amountPrefix} ${formatCurrency(record.amount)}</p>
-                            <p class="text-xs text-wabi-text-secondary">${formatDate(record.date, 'short')}</p>
+                        <div class="text-right shrink-0 ml-2">
+                            <p class="font-semibold ${amountColor} tabular-nums whitespace-nowrap">${amountPrefix}${formatCurrency(record.amount)}</p>
+                            <p class="text-xs text-wabi-text-secondary tabular-nums whitespace-nowrap">${formatDate(record.date, 'short')}</p>
                         </div>
                     </div>
                 `
@@ -315,19 +321,19 @@ export class HomePage {
 
             let html = `
                 <a href="#debts" class="bg-wabi-surface rounded-xl shadow-sm border border-wabi-border p-4 mb-6 flex items-center justify-between hover:border-emerald-500/30 transition-colors block">
-                    <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
                         <div class="flex items-center justify-center rounded-lg bg-emerald-100 text-emerald-600 shrink-0 size-10">
                             <i class="fa-solid fa-layer-group text-lg"></i>
                         </div>
-                        <div>
-                            <p class="text-sm font-medium text-wabi-text-secondary">未結清群組</p>
-                            <p class="text-xs text-wabi-text-secondary">${unsettled.length} 筆 · 點擊管理</p>
+                        <div class="min-w-0">
+                            <p class="text-sm font-medium text-wabi-text-secondary truncate">未結清群組</p>
+                            <p class="text-xs text-wabi-text-secondary whitespace-nowrap">${unsettled.length} 筆 · 點擊管理</p>
                         </div>
                     </div>
-                    <div class="flex items-center gap-4 text-right">
+                    <div class="flex items-center gap-4 text-right shrink-0 ml-2">
                         <div>
-                            <p class="text-xs text-wabi-text-secondary">群組淨額總計</p>
-                            <p class="text-sm font-bold ${grandTotal >= 0 ? 'text-wabi-income' : 'text-wabi-expense'}">${sign}${formatCurrency(absTotal)}</p>
+                            <p class="text-xs text-wabi-text-secondary whitespace-nowrap">群組淨額總計</p>
+                            <p class="text-sm font-bold tabular-nums whitespace-nowrap ${grandTotal >= 0 ? 'text-wabi-income' : 'text-wabi-expense'}">${sign}${formatCurrency(absTotal)}</p>
                         </div>
                     </div>
                 </a>

@@ -517,18 +517,10 @@ export class RecordsListManager {
                 (btn.dataset.period === 'custom' &&
                     !['week', 'month', 'year'].includes(this.filters.period))
             if (isMatch) {
-                btn.classList.add(
-                    'bg-wabi-surface',
-                    'text-wabi-primary',
-                    'shadow-sm'
-                )
+                btn.classList.add('wabi-pill-active')
                 btn.classList.remove('text-wabi-text-secondary')
             } else {
-                btn.classList.remove(
-                    'bg-wabi-surface',
-                    'text-wabi-primary',
-                    'shadow-sm'
-                )
+                btn.classList.remove('wabi-pill-active')
                 btn.classList.add('text-wabi-text-secondary')
             }
         })
@@ -537,18 +529,10 @@ export class RecordsListManager {
     updateTypeButtons() {
         this.container.querySelectorAll('.type-btn').forEach(btn => {
             if (btn.dataset.type === this.filters.type) {
-                btn.classList.add(
-                    'bg-wabi-surface',
-                    'text-wabi-primary',
-                    'shadow-sm'
-                )
+                btn.classList.add('wabi-pill-active')
                 btn.classList.remove('text-wabi-text-secondary')
             } else {
-                btn.classList.remove(
-                    'bg-wabi-surface',
-                    'text-wabi-primary',
-                    'shadow-sm'
-                )
+                btn.classList.remove('wabi-pill-active')
                 btn.classList.add('text-wabi-text-secondary')
             }
         })
@@ -1189,7 +1173,7 @@ export class RecordsListManager {
                   : ''
 
         return `
-            <a ${isTransfer || isBalanceAdjustment ? '' : `href="#add?id=${record.id}"`} class="record-item flex items-center gap-3 bg-wabi-surface px-3 py-2.5 justify-between rounded-lg border border-wabi-border ${isTransfer || isBalanceAdjustment ? '' : 'hover:border-wabi-primary transition-colors'} ${shouldDim ? 'opacity-60' : ''}">
+            <a ${isTransfer || isBalanceAdjustment ? '' : `href="#add?id=${record.id}"`} class="record-item flex items-center gap-3 bg-wabi-surface px-3 py-2.5 justify-between rounded-xl border border-wabi-border/80 active:scale-[0.99] transition-transform ${isTransfer || isBalanceAdjustment ? '' : 'hover:border-wabi-primary transition-colors'} ${shouldDim ? 'opacity-60' : ''}">
             <div class="flex items-center gap-3 flex-1 min-w-0">
                 <div class="flex items-center justify-center rounded-lg ${isTransfer ? 'bg-gray-400' : colorClass} text-white shrink-0 size-10" ${isTransfer ? '' : colorStyle}>
                     <i class="${isTransfer ? 'fa-solid fa-money-bill-transfer' : icon} text-xl"></i>
@@ -1209,26 +1193,26 @@ export class RecordsListManager {
                     ${hasDescription && showDescription ? `<p class="text-wabi-text-secondary text-xs font-normal line-clamp-2 break-all mt-0.5">${escapeHTML(record.description)}</p>` : ''}
                 </div>
             </div>
-                <div class="shrink-0 text-right">
+                <div class="shrink-0 text-right ml-2">
                     ${
                         showArrow
                             ? `
-                                <p class="text-wabi-text-secondary text-sm font-medium line-through">
-                                    ${isIncome ? '+' : '-'} ${formatCurrency(strikethroughAmount)}
+                                <p class="text-wabi-text-secondary text-sm font-medium line-through tabular-nums whitespace-nowrap">
+                                    ${isIncome ? '+' : '-'}${formatCurrency(strikethroughAmount)}
                                 </p>
-                                <p class="text-xs font-medium ${arrowColor}">
+                                <p class="text-xs font-medium tabular-nums whitespace-nowrap ${arrowColor}">
                                     → ${isIncome ? '+' : '-'}${formatCurrency(arrowAmount)}
                                 </p>
                             `
                             : `
-                                <p class="${isIncome ? 'text-wabi-income' : 'text-wabi-expense'} text-sm font-semibold">
-                                    ${isIncome ? '+' : '-'} ${formatCurrency(mainAmount)}
+                                <p class="${isIncome ? 'text-wabi-income' : 'text-wabi-expense'} text-sm font-semibold tabular-nums whitespace-nowrap">
+                                    ${isIncome ? '+' : '-'}${formatCurrency(mainAmount)}
                                 </p>
                             `
                     }
                     ${this.advancedModeEnabled
-                        ? (showAccount ? `<p class="text-[11px] text-wabi-text-secondary mt-0.5">${escapeHTML(accountName)}</p>` : '')
-                        : (showDate ? `<p class="text-[11px] text-wabi-text-secondary mt-0.5">${formatDate(record.date, 'short')}</p>` : '')}
+                        ? (showAccount ? `<p class="text-[11px] text-wabi-text-secondary mt-0.5 max-w-[7rem] truncate ml-auto">${escapeHTML(accountName)}</p>` : '')
+                        : (showDate ? `<p class="text-[11px] text-wabi-text-secondary mt-0.5 tabular-nums whitespace-nowrap">${formatDate(record.date, 'short')}</p>` : '')}
                 </div>
             </a>
         `

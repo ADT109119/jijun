@@ -235,7 +235,7 @@ export class AddPage {
                             <button id="add-page-close-btn" class="flex size-12 shrink-0 items-center justify-center">
                                 <i class="fa-solid fa-xmark text-2xl text-wabi-text-primary"></i>
                             </button>
-                            <h2 class="text-lg font-bold flex-1 text-center">${isEditMode ? '編輯紀錄' : '新增紀錄'}</h2>
+                            <h2 class="text-lg font-bold flex-1 min-w-0 truncate whitespace-nowrap text-center">${isEditMode ? '編輯紀錄' : '新增紀錄'}</h2>
                             <div class="flex items-center gap-2">
                                 ${
                                     showDebtBtn
@@ -264,7 +264,7 @@ export class AddPage {
                                 `
                                         : ''
                                 }
-                                ${isEditMode ? '<button id="delete-record-btn" class="text-wabi-expense"><i class="fa-solid fa-trash-can"></i></button>' : ''}
+                                ${isEditMode ? '<button id="delete-record-btn" class="size-10 flex items-center justify-center rounded-full text-wabi-expense hover:bg-wabi-expense/10 active:scale-95 transition-all shrink-0" title="刪除紀錄"><i class="fa-solid fa-trash-can"></i></button>' : ''}
                             </div>
                         </div>
 
@@ -397,18 +397,18 @@ export class AddPage {
 
                         <!-- Type Switcher & Amount -->
                         <div class="px-4">
-                            <div class="flex h-11 w-full items-center justify-center rounded-lg bg-wabi-primary/5 p-1 mb-4">
-                                <button id="add-type-expense" class="flex-1 h-full rounded-md text-sm font-medium">支出</button>
-                                <button id="add-type-income" class="flex-1 h-full rounded-md text-sm font-medium">收入</button>
+                            <div class="flex h-11 w-full items-center justify-center rounded-xl bg-wabi-primary/5 p-1 mb-4">
+                                <button id="add-type-expense" class="flex-1 h-full rounded-lg text-sm font-medium whitespace-nowrap">支出</button>
+                                <button id="add-type-income" class="flex-1 h-full rounded-lg text-sm font-medium whitespace-nowrap">收入</button>
                             </div>
-                            <div class="flex items-center justify-between py-4">
-                                <div id="add-selected-category" class="flex items-center gap-4">
+                            <div class="flex items-center justify-between gap-3 py-4">
+                                <div id="add-selected-category" class="flex items-center gap-3 min-w-0 flex-1">
                                     <div class="flex items-center justify-center rounded-full bg-wabi-text-secondary/10 shrink-0 size-12">
                                         <i class="fa-solid fa-question text-3xl text-wabi-text-secondary"></i>
                                     </div>
-                                    <p class="text-lg font-medium">選擇分類</p>
+                                    <p class="text-lg font-medium truncate">選擇分類</p>
                                 </div>
-                                <div id="add-amount-display" class="text-wabi-expense tracking-light text-5xl font-bold">$0</div>
+                                <div id="add-amount-display" class="text-wabi-expense tracking-tight text-4xl sm:text-5xl font-bold shrink-0 whitespace-nowrap tabular-nums text-right">$0</div>
                             </div>
                         </div>
 
@@ -431,13 +431,13 @@ export class AddPage {
                     </div>
 
                     <div class="flex items-center px-4 py-2 gap-2">
-                        <label class="relative flex items-center gap-2 p-2 rounded-lg bg-wabi-surface/50">
-                            <i class="fa-solid fa-calendar-days text-wabi-text-secondary"></i>
-                            <span id="add-date-display" class="text-sm font-medium">${formatDate(formatDateToString(new Date()), 'short')}</span>
+                        <label class="relative flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-wabi-surface/70 shrink-0 whitespace-nowrap">
+                            <i class="fa-solid fa-calendar-days text-wabi-text-secondary shrink-0"></i>
+                            <span id="add-date-display" class="text-sm font-medium tabular-nums whitespace-nowrap">${formatDate(formatDateToString(new Date()), 'short')}</span>
                             <input type="date" id="add-date-input" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
                         </label>
-                        <input id="add-note-input" class="w-full rounded-lg border-wabi-border bg-wabi-surface/80 placeholder:text-wabi-text-secondary focus:border-wabi-primary focus:ring-wabi-primary" placeholder="新增備註" type="text"/>
-                        <button id="keypad-toggle-btn" class="p-2 rounded-lg bg-wabi-surface/50">
+                        <input id="add-note-input" class="flex-1 min-w-0 rounded-lg border-wabi-border bg-wabi-surface/80 placeholder:text-wabi-text-secondary focus:border-wabi-primary focus:ring-wabi-primary" placeholder="新增備註" type="text"/>
+                        <button id="keypad-toggle-btn" class="p-2 rounded-lg bg-wabi-surface/70 shrink-0">
                             <i class="fa-solid fa-keyboard"></i>
                         </button>
                     </div>
@@ -484,6 +484,19 @@ export class AddPage {
         let debtContactId = null
 
         const amountDisplay = document.getElementById('add-amount-display')
+        const setAmountDisplayText = text => {
+            if (!amountDisplay) return
+            amountDisplay.textContent = text
+            const len = String(text || '').length
+            amountDisplay.classList.remove('text-4xl', 'sm:text-5xl', 'text-3xl', 'sm:text-4xl', 'text-2xl', 'sm:text-3xl')
+            if (len >= 9) {
+                amountDisplay.classList.add('text-2xl', 'sm:text-3xl')
+            } else if (len >= 8) {
+                amountDisplay.classList.add('text-3xl', 'sm:text-4xl')
+            } else {
+                amountDisplay.classList.add('text-4xl', 'sm:text-5xl')
+            }
+        }
         const categoryGrid = document.getElementById('add-category-grid')
 
         // Back Button Logic
@@ -562,8 +575,7 @@ export class AddPage {
                     if (tempData.description && noteInput)
                         noteInput.value = tempData.description
                     if (amountDisplay)
-                        amountDisplay.textContent =
-                            formatCurrency(currentAmount)
+                        setAmountDisplayText(formatCurrency(currentAmount))
                     sessionStorage.removeItem('temp_add_data')
                 } catch (e) {
                     console.error('Error applying temp data:', e)
@@ -586,7 +598,7 @@ export class AddPage {
             if (amountParam && !isNaN(parseFloat(amountParam))) {
                 currentAmount = amountParam.toString()
                 if (amountDisplay) {
-                    amountDisplay.textContent = formatCurrency(currentAmount)
+                    setAmountDisplayText(formatCurrency(currentAmount))
                 }
             }
             if (noteParam && noteInput) {
@@ -2084,7 +2096,7 @@ export class AddPage {
                     calcNew = true
                 }
                 updateSaveButtonUI()
-                amountDisplay.textContent = formatCurrency(currentAmount)
+                setAmountDisplayText(formatCurrency(currentAmount))
                 return
             }
 
@@ -2124,7 +2136,7 @@ export class AddPage {
                     calcOp = null
                     calcNew = true
                     updateSaveButtonUI()
-                    amountDisplay.textContent = formatCurrency(currentAmount)
+                    setAmountDisplayText(formatCurrency(currentAmount))
                     return
                 }
                 const amount = parseFloat(currentAmount)
@@ -2164,7 +2176,7 @@ export class AddPage {
                     showToast('請輸入金額並選擇分類', 'error')
                 }
             }
-            amountDisplay.textContent = formatDisplayAmount(currentAmount)
+            setAmountDisplayText(formatDisplayAmount(currentAmount))
         }
 
         if (isEditMode) {
@@ -2189,7 +2201,7 @@ export class AddPage {
                 if (advancedModeEnabled) {
                     selectedAccountId = recordToEdit.accountId
                 }
-                amountDisplay.textContent = formatCurrency(currentAmount)
+                setAmountDisplayText(formatCurrency(currentAmount))
                 dateDisplay.textContent = formatDate(currentDate, 'short')
                 dateInput.value = currentDate
 
@@ -3057,7 +3069,17 @@ export class AddPage {
                     setCurrentAmount(parsed.amount.toString())
                     const amountDisplay = getAmountDisplay()
                     if (amountDisplay) {
-                        amountDisplay.textContent = formatCurrency(parsed.amount.toString())
+                        const formatted = formatCurrency(parsed.amount.toString())
+                        amountDisplay.textContent = formatted
+                        const len = String(formatted || '').length
+                        amountDisplay.classList.remove('text-4xl', 'sm:text-5xl', 'text-3xl', 'sm:text-4xl', 'text-2xl', 'sm:text-3xl')
+                        if (len >= 9) {
+                            amountDisplay.classList.add('text-2xl', 'sm:text-3xl')
+                        } else if (len >= 8) {
+                            amountDisplay.classList.add('text-3xl', 'sm:text-4xl')
+                        } else {
+                            amountDisplay.classList.add('text-4xl', 'sm:text-5xl')
+                        }
                     }
                 }
 

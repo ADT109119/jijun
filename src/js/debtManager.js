@@ -267,10 +267,12 @@ export class DebtManager {
                 groupCardSubLabel = `未結清群組 (僅 ${escapeHTML(selectedContact || '此聯絡人')} 分擔)`
             }
             groupCardHtml = `
-        <div class="bg-emerald-500/10 rounded-xl p-4 text-center border border-emerald-500/20">
-          <p class="text-sm text-emerald-600 font-medium">${groupCardSubLabel}</p>
-          <p class="text-lg font-bold text-emerald-600">${unsettledGroups.length} 個</p>
-          <p class="text-xs text-emerald-600/70 mt-1">淨額 ${formatCurrency(groupNetAmount)}</p>
+        <div class="col-span-2 wabi-card px-4 py-3 flex items-center justify-between gap-3">
+          <div class="text-left min-w-0">
+            <p class="text-xs text-wabi-text-secondary font-medium truncate">${groupCardSubLabel}</p>
+            <p class="text-base font-bold text-wabi-primary tabular-nums">${unsettledGroups.length} 個</p>
+          </div>
+          <p class="text-xs font-medium text-wabi-income bg-wabi-income/[0.12] px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 tabular-nums">淨額 ${formatCurrency(groupNetAmount)}</p>
         </div>
       `
         } catch (e) {
@@ -281,13 +283,13 @@ export class DebtManager {
             ? escapeHTML(selectedContact)
             : ''
         container.innerHTML = `
-      <div class="bg-wabi-income/10 rounded-xl p-4 text-center border border-wabi-income/20">
-        <p class="text-sm text-wabi-income font-medium">${safeSelectedContact ? '應收 ' + safeSelectedContact : '總應收 (待收)'}</p>
-        <p class="text-2xl font-bold text-wabi-income">${formatCurrency(totalReceivable)}</p>
+      <div class="wabi-tint-income p-4 text-center min-w-0">
+        <p class="text-xs text-wabi-income font-medium truncate">${safeSelectedContact ? '應收 ' + safeSelectedContact : '總應收 (待收)'}</p>
+        <p class="text-xl font-bold text-wabi-text-primary tabular-nums whitespace-nowrap truncate mt-1">${formatCurrency(totalReceivable)}</p>
       </div>
-      <div class="bg-wabi-expense/10 rounded-xl p-4 text-center border border-wabi-expense/20">
-        <p class="text-sm text-wabi-expense font-medium">${safeSelectedContact ? '應付 ' + safeSelectedContact : '總應付 (待付)'}</p>
-        <p class="text-2xl font-bold text-wabi-expense">${formatCurrency(totalPayable)}</p>
+      <div class="wabi-tint-expense p-4 text-center min-w-0">
+        <p class="text-xs text-wabi-expense font-medium truncate">${safeSelectedContact ? '應付 ' + safeSelectedContact : '總應付 (待付)'}</p>
+        <p class="text-xl font-bold text-wabi-text-primary tabular-nums whitespace-nowrap truncate mt-1">${formatCurrency(totalPayable)}</p>
       </div>
       ${groupCardHtml}
     `

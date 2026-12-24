@@ -32,24 +32,29 @@ export class LedgersPage {
 
         this.app.appContainer.innerHTML = `
             <div class="page active max-w-3xl mx-auto">
-                <div class="flex items-center p-4 pb-2 justify-between bg-wabi-bg sticky top-0 z-10">
-                    <a href="#settings" class="text-wabi-text-secondary hover:text-wabi-primary">
-                        <i class="fa-solid fa-chevron-left text-xl"></i>
+                <div class="flex items-center p-4 pb-3 justify-between bg-wabi-bg/90 backdrop-blur-md border-b border-wabi-border/60 sticky top-0 z-10">
+                    <a href="#settings" class="size-9 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-primary/5 transition-colors">
+                        <i class="fa-solid fa-arrow-left text-lg"></i>
                     </a>
-                    <h2 class="text-wabi-primary text-lg font-bold flex-1 text-center">帳本管理(Beta)</h2>
-                    <button id="add-ledger-btn" class="text-wabi-primary hover:text-wabi-accent">
-                        <i class="fa-solid fa-plus text-xl"></i>
+                    <h2 class="text-wabi-primary text-lg font-bold flex-1 text-center">帳本管理</h2>
+                    <button id="add-ledger-btn" class="size-9 flex items-center justify-center rounded-full text-wabi-primary hover:bg-wabi-primary/10 transition-colors" title="新增帳本">
+                        <i class="fa-solid fa-plus text-lg"></i>
                     </button>
                 </div>
                 <div class="p-4 space-y-3 pb-24">
-                    <p class="text-xs text-wabi-text-secondary mb-2">
-                        <i class="fa-solid fa-circle-info mr-1"></i>
-                        建立多個帳本分開管理不同用途的帳務（如公司、家庭、個人等）。
-                    </p>
-                    <button id="join-ledger-btn" class="w-full py-3 bg-wabi-primary/10 text-wabi-primary font-medium rounded-xl border border-wabi-primary/30 hover:bg-wabi-primary/20 transition-colors mb-4">
-                        <i class="fa-solid fa-cloud-arrow-down mr-2"></i>加入共用帳本
-                    </button>
-                    ${ledgers.map(ledger => this._renderLedgerCard(ledger, ledger.id === activeLedgerId)).join('')}
+                    <div class="flex items-center justify-between px-0.5 pt-1">
+                        <h3 class="text-sm font-bold text-wabi-primary">我的帳本</h3>
+                        <button id="join-ledger-btn" class="text-xs font-medium text-wabi-primary bg-wabi-primary/10 hover:bg-wabi-primary/15 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap">
+                            <i class="fa-solid fa-cloud-arrow-down mr-1"></i>加入共用帳本
+                        </button>
+                    </div>
+                    <div class="space-y-3">
+                        ${ledgers.map(ledger => this._renderLedgerCard(ledger, ledger.id === activeLedgerId)).join('')}
+                    </div>
+                    <div class="wabi-tint-info flex items-center gap-2.5 px-3.5 py-2.5 mt-4 text-xs text-wabi-primary font-medium">
+                        <i class="fa-solid fa-shield-halved text-wabi-income shrink-0"></i>
+                        <span>本機離線優先，可建立多個帳本分開管理個人、家庭或旅遊開銷</span>
+                    </div>
                 </div>
             </div>
         `
@@ -59,22 +64,23 @@ export class LedgersPage {
     _renderLedgerCard(ledger, isActive) {
         const isDefault = ledger.id === 1
         return `
-            <div class="bg-wabi-surface rounded-xl p-4 border-2 transition-colors ${isActive ? 'border-wabi-primary shadow-md' : 'border-wabi-border'}" data-ledger-id="${ledger.id}">
-                <div class="flex items-center gap-4">
-                    <div class="flex items-center justify-center rounded-xl text-white shrink-0 size-12" style="background-color: ${getSafeHexColor(ledger.color)}">
-                        <i class="${getSafeIconClass(ledger.icon, 'fa-solid fa-book')} text-2xl"></i>
+            <div class="wabi-card p-4 transition-all ${isActive ? 'ring-1 ring-wabi-income/50' : ''}" data-ledger-id="${ledger.id}">
+                <div class="flex items-center gap-3.5">
+                    <div class="flex items-center justify-center rounded-xl text-white shrink-0 size-12 shadow-sm" style="background-color: ${getSafeHexColor(ledger.color)}">
+                        <i class="${getSafeIconClass(ledger.icon, 'fa-solid fa-book')} text-xl"></i>
                     </div>
                     <div class="flex-1 min-w-0">
-                        <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-1.5">
                             <p class="font-bold text-wabi-text-primary truncate">${escapeHTML(ledger.name)}</p>
-                            ${isActive ? '<span class="text-xs px-2 py-0.5 bg-wabi-primary/10 text-wabi-primary rounded-full font-medium shrink-0">使用中</span>' : ''}
-                            ${isDefault ? '<span class="text-xs px-2 py-0.5 bg-wabi-bg text-wabi-text-secondary rounded-full shrink-0">預設</span>' : ''}
+                            ${isDefault ? '<span class="text-[11px] px-2 py-0.5 bg-wabi-bg text-wabi-text-secondary rounded-full shrink-0 whitespace-nowrap">預設</span>' : ''}
                         </div>
-                        <p class="text-xs text-wabi-text-secondary mt-0.5">
-                            ${ledger.isShared ? '<i class="fa-solid fa-users mr-1"></i>共用帳本' : '<i class="fa-solid fa-user mr-1"></i>個人帳本'}
+                        <p class="text-xs text-wabi-text-secondary mt-0.5 truncate">
+                            ${ledger.isShared ? '<i class="fa-solid fa-users mr-1"></i>家庭／多人共用帳本' : '<i class="fa-solid fa-user mr-1"></i>個人日常帳本'}
                         </p>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
+                        ${isActive ? '<span class="text-xs px-2.5 py-1 bg-wabi-income/15 text-wabi-income rounded-full font-semibold shrink-0 whitespace-nowrap">使用中</span>' : ''}
+                        ${!isActive && ledger.isShared ? '<span class="text-xs px-2.5 py-1 bg-amber-500/15 text-amber-700 dark:text-amber-400 rounded-full font-semibold shrink-0 whitespace-nowrap">共用中</span>' : ''}
                         ${!isActive ? `<button class="switch-ledger-btn p-2 text-wabi-primary hover:bg-wabi-primary/10 rounded-lg transition-colors" data-id="${ledger.id}" title="切換到此帳本"><i class="fa-solid fa-arrow-right-to-bracket"></i></button>` : ''}
                         ${!isDefault ? `<button class="share-ledger-btn p-2 text-blue-500 hover:text-blue-600 hover:bg-blue-500/10 rounded-lg transition-colors" data-id="${ledger.id}" title="分享此帳本"><i class="fa-solid fa-share-nodes"></i></button>` : ''}
                         <button class="edit-ledger-btn p-2 text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-primary/10 rounded-lg transition-colors" data-id="${ledger.id}" title="編輯"><i class="fa-solid fa-pen"></i></button>
