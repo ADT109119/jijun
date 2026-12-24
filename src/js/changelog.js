@@ -1,5 +1,17 @@
 // 版本更新日誌模組
 export const CHANGELOG = {
+    '2.1.9.9': {
+        date: '2026-12-25',
+        title: '預算設定更順手、記帳彈窗優化與自架安全強化',
+        features: [
+            '新功能: 自架模式可僅限指令管理帳號 — 自架伺服器新增設定選項，可關閉網頁註冊與管理員面板，改用指令管理帳號更安全。',
+        ],
+        improvements: [
+            '優化: 分類預算設定更快速 — 點選分類標籤就能直接輸入金額，不用再反覆確認步驟，並即時顯示合計金額。',
+            '優化: 記帳頁欠款與群組改為彈窗 — 畫面不再擠在一起，已選項目會留在上方方便查看、修改或一鍵取消。',
+            '優化: 首頁卡片與下拉重整調整 — 沒有啟用小工具時自動隱藏空白標題，整體版面更清爽好讀。',
+        ],
+    },
     '2.1.9.8': {
         date: '2026-12-24',
         title: '介面與操作手感升級',
@@ -1255,7 +1267,7 @@ export class ChangelogManager {
     constructor() {
         // 從瀏覽器存儲中讀取當前版本，如果沒有則使用預設值
         this.currentVersion =
-            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.8')
+            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.9')
     }
 
     // 獲取當前版本資訊

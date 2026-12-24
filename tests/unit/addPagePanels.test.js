@@ -227,4 +227,106 @@ describe('AddPage - 面板獨立開啟與互斥空值安全防護', () => {
             addPage.render(new URLSearchParams('id=101'))
         ).resolves.toBeUndefined()
     })
+
+    it('欠款改為 Modal：選取聯絡人並關閉後，按鈕保留 active 狀態與摘要標籤，並支援一鍵取消', async () => {
+        app.dataService.getSetting.mockImplementation(async key => {
+            if (key === 'debtManagementEnabled') return { value: true }
+            if (key === 'groupManagementEnabled') return { value: true }
+            if (key === 'amortizationEnabled') return { value: false }
+            if (key === 'calculatorModeEnabled') return { value: true }
+            return null
+        })
+
+        await addPage.render(new URLSearchParams())
+
+        const toggleDebtBtn = container.querySelector('#toggle-debt-btn')
+        const debtPanel = container.querySelector('#debt-panel')
+        expect(debtPanel.classList.contains('fixed')).toBe(true)
+
+        // 開啟欠款 Modal
+        toggleDebtBtn.click()
+        await new Promise(r => setTimeout(r, 0))
+        expect(debtPanel.classList.contains('hidden')).toBe(false)
+
+        // 點選聯絡人「小明」並切換為「我欠別人」
+        const payableBtn = container.querySelector('#debt-type-payable-add')
+        payableBtn.click()
+        const contactPill = container.querySelector('.debt-contact-pill[data-contact-id="1"]')
+        expect(contactPill).not.toBeNull()
+        contactPill.click()
+
+        // 點擊「完成」關閉 Modal：應保留 active 狀態與頂部摘要標籤
+        container.querySelector('#confirm-debt-modal-btn').click()
+        expect(debtPanel.classList.contains('hidden')).toBe(true)
+        expect(toggleDebtBtn.getAttribute('aria-pressed')).toBe('true')
+        expect(toggleDebtBtn.classList.contains('bg-orange-500/15')).toBe(true)
+        expect(container.querySelector('#debt-btn-dot').classList.contains('hidden')).toBe(false)
+
+        const tagsBar = container.querySelector('#add-active-tags-bar')
+        expect(tagsBar.classList.contains('hidden')).toBe(false)
+        expect(tagsBar.textContent).toContain('我欠別人')
+        expect(tagsBar.textContent).toContain('小明')
+
+        // 點擊摘要標籤可重新打開欠款 Modal
+        container.querySelector('#edit-active-debt-chip').click()
+        await new Promise(r => setTimeout(r, 0))
+        expect(debtPanel.classList.contains('hidden')).toBe(false)
+        container.querySelector('#close-debt-panel').click()
+        expect(debtPanel.classList.contains('hidden')).toBe(true)
+
+        // 點擊摘要標籤上的「×」可直接取消欠款標記並移除 active 狀態
+        container.querySelector('#quick-clear-debt-chip').click()
+        expect(toggleDebtBtn.getAttribute('aria-pressed')).toBe('false')
+        expect(toggleDebtBtn.classList.contains('bg-orange-500/15')).toBe(false)
+        expect(tagsBar.classList.contains('hidden')).toBe(true)
+    })
+
+    it('群組改為 Modal：選取群組自動套用關閉，保留 active 狀態與摘要標籤，且可直觀取消關聯', async () => {
+        app.dataService.getGroups.mockResolvedValue([
+            { id: 'g1', name: '日本旅遊', settled: false, netAmount: -1200, recordCount: 2, dateTo: '2026-12-20' },
+            { id: 'g2', name: '舊聚餐', settled: true, netAmount: 0, recordCount: 3, dateTo: '2026-10-01' },
+        ])
+        app.dataService.getSetting.mockImplementation(async key => {
+            if (key === 'debtManagementEnabled') return { value: false }
+            if (key === 'groupManagementEnabled') return { value: true }
+            if (key === 'amortizationEnabled') return { value: false }
+            if (key === 'calculatorModeEnabled') return { value: true }
+            return null
+        })
+
+        await addPage.render(new URLSearchParams())
+
+        const toggleGroupBtn = container.querySelector('#toggle-group-btn')
+        const groupPanel = container.querySelector('#group-panel')
+        expect(groupPanel.classList.contains('fixed')).toBe(true)
+
+        // 開啟群組 Modal
+        toggleGroupBtn.click()
+        await new Promise(r => setTimeout(r, 0))
+        expect(groupPanel.classList.contains('hidden')).toBe(false)
+
+        // 點選「日本旅遊」→ 自動套用並關閉 Modal
+        const groupOption = container.querySelector('.group-option-item[data-group-id="g1"]')
+        expect(groupOption).not.toBeNull()
+        groupOption.click()
+
+        expect(groupPanel.classList.contains('hidden')).toBe(true)
+        expect(toggleGroupBtn.getAttribute('aria-pressed')).toBe('true')
+        expect(toggleGroupBtn.classList.contains('bg-emerald-500/15')).toBe(true)
+        expect(container.querySelector('#group-btn-dot').classList.contains('hidden')).toBe(false)
+
+        const tagsBar = container.querySelector('#add-active-tags-bar')
+        expect(tagsBar.classList.contains('hidden')).toBe(false)
+        expect(tagsBar.textContent).toContain('日本旅遊')
+
+        // 透過 Modal 內部的「取消關聯」按鈕清除
+        container.querySelector('#edit-active-group-chip').click()
+        await new Promise(r => setTimeout(r, 0))
+        expect(groupPanel.classList.contains('hidden')).toBe(false)
+        container.querySelector('#clear-group-modal-btn').click()
+
+        expect(groupPanel.classList.contains('hidden')).toBe(true)
+        expect(toggleGroupBtn.getAttribute('aria-pressed')).toBe('false')
+        expect(tagsBar.classList.contains('hidden')).toBe(true)
+    })
 })

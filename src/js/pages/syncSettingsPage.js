@@ -55,8 +55,9 @@ export class SyncSettingsPage {
         )
         const backupIntervalValue = autoBackupInterval?.value || 'daily'
 
-        // self-host 額外狀態：公開註冊是否開放（health）+ 目前使用者是否 admin
+        // self-host 額外狀態：公開註冊是否開放（health）+ 網頁帳號管理是否啟用 + 目前使用者是否 admin
         let registerEnabled = null
+        let webAdminEnabled = true
         let selfHostIsAdmin = false
         let adminUsers = []
         if (isSelfHostMode && serverUrl) {
@@ -65,8 +66,11 @@ export class SyncSettingsPage {
                 selfHostIsAdmin = true
                 adminUsers = adminRes.users || []
                 registerEnabled = adminRes.registerEnabled === true
-            } catch {
-                // 非 admin 或失敗 → false
+            } catch (err) {
+                // 非 admin 或已關閉網頁管理 → false
+                if (err?.code === 'WEB_ADMIN_DISABLED') {
+                    webAdminEnabled = false
+                }
             }
         } else if (!isSelfHostMode && serverUrl) {
             try {
@@ -76,6 +80,9 @@ export class SyncSettingsPage {
                 if (healthRes.ok) {
                     const health = await healthRes.json()
                     registerEnabled = health.registerEnabled === true
+                    if (health.webAdminEnabled === false) {
+                        webAdminEnabled = false
+                    }
                 }
             } catch {
                 // server 不達 → 保持 null（顯示註冊按鈕，登入時再說）
@@ -104,7 +111,7 @@ export class SyncSettingsPage {
 
                     ${mode === 'official'
                         ? this.renderOfficialPanel({ hasGoogle, userInfo, isSelfHostMode, serverUrl })
-                        : this.renderSelfHostPanel({ isSelfHostMode, selfHostUsername, selfHostIsAdmin, adminUsers, registerEnabled, authMethod, hasGoogle, serverUrl })
+                        : this.renderSelfHostPanel({ isSelfHostMode, selfHostUsername, selfHostIsAdmin, adminUsers, registerEnabled, webAdminEnabled, authMethod, hasGoogle, serverUrl })
                     }
 
                     <!--
@@ -246,7 +253,8 @@ export class SyncSettingsPage {
     }
 
     // ── 自架伺服器面板 ──
-    renderSelfHostPanel({ isSelfHostMode, selfHostUsername, selfHostIsAdmin, adminUsers, registerEnabled, authMethod, hasGoogle, serverUrl }) {
+    renderSelfHostPanel({ isSelfHostMode, selfHostUsername, selfHostIsAdmin, adminUsers, registerEnabled, webAdminEnabled = true, authMethod, hasGoogle, serverUrl }) {
+        const isCliOnly = webAdminEnabled === false
         const signedInCard = `
             <div class="flex items-center gap-3 p-3 bg-green-50 rounded-lg border border-green-200">
                 <div class="w-10 h-10 rounded-full bg-wabi-primary/20 flex items-center justify-center"><i class="fa-solid fa-server text-wabi-primary"></i></div>
@@ -262,7 +270,14 @@ export class SyncSettingsPage {
             <button id="sync-selfhost-signout-btn" class="w-full py-2 text-red-500 text-sm font-medium border border-red-200 rounded-lg hover:bg-red-50">
                 <i class="fa-solid fa-right-from-bracket mr-1"></i> 登出自架帳號
             </button>
-            ${selfHostIsAdmin ? this.renderAdminPanel({ registerEnabled, adminUsers }) : ''}
+            ${isCliOnly
+                ? `<div class="p-3 bg-wabi-bg rounded-lg border border-wabi-border text-xs text-wabi-text-secondary flex items-start gap-2">
+                    <i class="fa-solid fa-terminal text-wabi-primary mt-0.5 shrink-0"></i>
+                    <span>此伺服器已關閉網頁帳號管理，僅允許透過伺服器 CLI 管理帳號。管理方式詳見 <a href="${SELFHOST_DOCS_URL}" target="_blank" rel="noopener noreferrer" class="underline font-medium">使用說明</a>。</span>
+                </div>`
+                : selfHostIsAdmin
+                    ? this.renderAdminPanel({ registerEnabled, adminUsers })
+                    : ''}
         `
 
         const pinForm = `
@@ -282,13 +297,17 @@ export class SyncSettingsPage {
                 </div>
                 <div class="flex gap-2">
                     <button id="sync-selfhost-login-btn" class="flex-1 py-2 bg-wabi-primary text-wabi-surface rounded-lg text-sm font-medium hover:bg-wabi-primary/90">登入</button>
-                    ${registerEnabled === false
-                        ? `<button id="sync-selfhost-register-btn" class="flex-1 py-2 border border-wabi-border text-wabi-text-secondary rounded-lg text-sm font-medium opacity-60 cursor-not-allowed" title="此伺服器未開放公開註冊，請管理員手動建立帳號">註冊新帳號</button>`
-                        : `<button id="sync-selfhost-register-btn" class="flex-1 py-2 border border-wabi-primary text-wabi-primary rounded-lg text-sm font-medium hover:bg-wabi-primary/10">註冊新帳號</button>`}
+                    ${isCliOnly
+                        ? ''
+                        : registerEnabled === false
+                            ? `<button id="sync-selfhost-register-btn" class="flex-1 py-2 border border-wabi-border text-wabi-text-secondary rounded-lg text-sm font-medium opacity-60 cursor-not-allowed" title="此伺服器未開放公開註冊，請管理員手動建立帳號">註冊新帳號</button>`
+                            : `<button id="sync-selfhost-register-btn" class="flex-1 py-2 border border-wabi-primary text-wabi-primary rounded-lg text-sm font-medium hover:bg-wabi-primary/10">註冊新帳號</button>`}
                 </div>
-                ${registerEnabled === false
-                    ? `<p class="text-xs text-amber-700 leading-relaxed"><i class="fa-solid fa-lock mr-1"></i>此伺服器已關閉公開註冊，請管理員在管理員面板手動建立帳號後再登入。管理方式詳見 <a href="${SELFHOST_DOCS_URL}" target="_blank" rel="noopener noreferrer" class="underline font-medium">使用說明</a>。</p>`
-                    : ''}
+                ${isCliOnly
+                    ? `<p class="text-xs text-wabi-text-secondary leading-relaxed"><i class="fa-solid fa-terminal mr-1 text-wabi-primary"></i>此伺服器已關閉網頁註冊與帳號管理，僅允許管理員透過伺服器 CLI 建立與管理帳號。管理方式詳見 <a href="${SELFHOST_DOCS_URL}" target="_blank" rel="noopener noreferrer" class="underline font-medium">使用說明</a>。</p>`
+                    : registerEnabled === false
+                        ? `<p class="text-xs text-amber-700 leading-relaxed"><i class="fa-solid fa-lock mr-1"></i>此伺服器已關閉公開註冊，請管理員在管理員面板手動建立帳號後再登入。管理方式詳見 <a href="${SELFHOST_DOCS_URL}" target="_blank" rel="noopener noreferrer" class="underline font-medium">使用說明</a>。</p>`
+                        : ''}
             </div>
         `
 

@@ -859,4 +859,85 @@ describe('BudgetManager', () => {
             expect(document.getElementById('budget-month-picker-modal')).toBeNull()
         })
     })
+
+    describe('showBudgetModal 分類預算單鍵快速加入流程', () => {
+        beforeEach(() => {
+            window.app = {
+                categoryManager: {
+                    getAllCategories: vi.fn(() => [
+                        { id: 'food', name: '餐飲', icon: 'fa-solid fa-utensils' },
+                        { id: 'traffic', name: '交通', icon: 'fa-solid fa-car' },
+                        { id: 'fun', name: '娛樂', icon: 'fa-solid fa-gamepad' },
+                    ]),
+                    getCategoryById: vi.fn((_, id) => {
+                        const map = {
+                            food: { id: 'food', name: '餐飲', icon: 'fa-solid fa-utensils' },
+                            traffic: { id: 'traffic', name: '交通', icon: 'fa-solid fa-car' },
+                            fun: { id: 'fun', name: '娛樂', icon: 'fa-solid fa-gamepad' },
+                        }
+                        return map[id] || null
+                    }),
+                },
+                router: { routes: {} },
+            }
+        })
+
+        afterEach(() => {
+            bm.closeBudgetModal()
+            delete window.app
+        })
+
+        it('點選未設定分類標籤即可直接加入並聚焦金額輸入框（無需二次確認），輸入即時更新合計與超額警示', async () => {
+            bm.currentBudget = 5000
+            bm.showBudgetModal()
+
+            const modal = document.getElementById('budget-modal')
+            expect(modal).not.toBeNull()
+            // 舊的兩步驟新增按鈕已移除
+            expect(modal.querySelector('#add-category-budget-btn')).toBeNull()
+
+            // 三個未設定分類都顯示在快速加入標籤列
+            expect(modal.querySelectorAll('.quick-add-cat-chip')).toHaveLength(3)
+
+            // 單鍵點擊「餐飲」立即加入列表並聚焦金額框
+            modal.querySelector('.quick-add-cat-chip[data-cat-id="food"]').click()
+            const foodRow = modal.querySelector('.cat-budget-item-row[data-id="food"]')
+            expect(foodRow).not.toBeNull()
+            const foodInput = foodRow.querySelector('.cat-budget-amt')
+            expect(document.activeElement).toBe(foodInput)
+            // 已加入的分類從快速加入標籤移除
+            expect(modal.querySelector('.quick-add-cat-chip[data-cat-id="food"]')).toBeNull()
+            expect(modal.querySelectorAll('.quick-add-cat-chip')).toHaveLength(2)
+
+            // 直接輸入超過全局預算的金額，即時顯示超額警示與合計
+            foodInput.value = '6000'
+            foodInput.dispatchEvent(new Event('input'))
+            expect(modal.querySelector('#budget-warning-msg').classList.contains('hidden')).toBe(false)
+            expect(modal.querySelector('#category-budget-sum-label').textContent).toContain('6000')
+
+            // 再加入「交通」但不填金額，儲存時應自動忽略 0 元空列
+            modal.querySelector('.quick-add-cat-chip[data-cat-id="traffic"]').click()
+            expect(modal.querySelector('.cat-budget-item-row[data-id="traffic"]')).not.toBeNull()
+
+            modal.querySelector('#save-budget-btn').click()
+            await new Promise(r => setTimeout(r, 0))
+
+            expect(bm.categoryBudgets).toEqual({ food: 6000 })
+            expect(bm.categoryBudgetOrder).toEqual(['food'])
+        })
+
+        it('移除已設定分類預算後，該分類立即回到快速加入標籤列', () => {
+            bm.currentBudget = 10000
+            bm.categoryBudgets = { food: 3000 }
+            bm.categoryBudgetOrder = ['food']
+            bm.showBudgetModal()
+
+            const modal = document.getElementById('budget-modal')
+            expect(modal.querySelector('.quick-add-cat-chip[data-cat-id="food"]')).toBeNull()
+
+            modal.querySelector('.remove-cat-budget[data-id="food"]').click()
+            expect(modal.querySelector('.cat-budget-item-row[data-id="food"]')).toBeNull()
+            expect(modal.querySelector('.quick-add-cat-chip[data-cat-id="food"]')).not.toBeNull()
+        })
+    })
 })

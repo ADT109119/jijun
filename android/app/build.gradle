@@ -14,8 +14,8 @@ android {
         applicationId "com.walkingfish.easyaccounting"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 21908
-        versionName "2.1.9.8"
+        versionCode 21909
+        versionName "2.1.9.9"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

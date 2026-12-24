@@ -96,6 +96,9 @@ async function main() {
             console.log(
                 `\n公開註冊：${reg === null ? '（依 env SELF_HOST_ALLOW_REGISTER，未覆寫）' : reg === '1' ? '開啟' : '關閉（DB 覆寫）'}`
             )
+            console.log(
+                `網頁帳號管理：${process.env.SELF_HOST_DISABLE_WEB_ADMIN === '1' ? '已停用（SELF_HOST_DISABLE_WEB_ADMIN=1，僅允許 CLI）' : '已啟用（可設 SELF_HOST_DISABLE_WEB_ADMIN=1 關閉）'}`
+            )
             break
         }
         case 'create': {
@@ -150,6 +153,9 @@ async function main() {
             const enable = Boolean(args.enable)
             await store.setMeta('allow_register', enable ? '1' : '0')
             console.log(`✅ 公開註冊已${enable ? '開啟' : '關閉'}（DB 覆寫，優先於 env；重啟後仍生效）`)
+            if (enable && process.env.SELF_HOST_DISABLE_WEB_ADMIN === '1') {
+                console.log('⚠️ 提醒：目前 SELF_HOST_DISABLE_WEB_ADMIN=1 啟用中，網頁註冊與帳號管理 API 仍會維持強制關閉。')
+            }
             break
         }
         default:

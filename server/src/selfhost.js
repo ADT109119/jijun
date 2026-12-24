@@ -208,12 +208,28 @@ function isValidChange(c) {
 // Route handlers
 // ──────────────────────────────────────────────
 
+function webAdminDisabledResponse(corsHeaders) {
+    return jsonResponse(
+        {
+            error:
+                'Web account management is disabled on this server (CLI-only mode). Use admin-cli.js on the server instead.',
+            code: 'WEB_ADMIN_DISABLED',
+        },
+        403,
+        corsHeaders
+    )
+}
+
 /**
  * POST /api/selfhost/register
  * Body: { username, pin, deviceId? }
  * → 201 { token, username, deviceId? }
  */
 export async function handleRegister(request, ctx, corsHeaders) {
+    // 僅限 CLI 管理模式：同步鎖定關閉網頁註冊
+    if (ctx.env.SELF_HOST_DISABLE_WEB_ADMIN) {
+        return webAdminDisabledResponse(corsHeaders)
+    }
     // 註冊開關（預設關閉；SELF_HOST_ALLOW_REGISTER=1 或 admin runtime 切換可啟用）
     if (!ctx.env.SELF_HOST_ALLOW_REGISTER) {
         return jsonResponse(
@@ -855,6 +871,9 @@ export async function handleBackupDelete(
  * → 201 { username, pin }（pin 僅回傳一次，供告知該使用者）
  */
 export async function handleAdminCreateUser(request, ctx, corsHeaders) {
+    if (ctx.env.SELF_HOST_DISABLE_WEB_ADMIN) {
+        return webAdminDisabledResponse(corsHeaders)
+    }
     const admin = await authenticateAdmin(request, ctx.store)
     if (!admin) {
         return jsonResponse({ error: 'Admin required' }, 403, corsHeaders)
@@ -897,6 +916,9 @@ export async function handleAdminCreateUser(request, ctx, corsHeaders) {
  * → 200 { users: [...], registerEnabled }
  */
 export async function handleAdminListUsers(request, ctx, corsHeaders) {
+    if (ctx.env.SELF_HOST_DISABLE_WEB_ADMIN) {
+        return webAdminDisabledResponse(corsHeaders)
+    }
     const admin = await authenticateAdmin(request, ctx.store)
     if (!admin) {
         return jsonResponse({ error: 'Admin required' }, 403, corsHeaders)
@@ -929,6 +951,9 @@ export async function handleAdminResetPin(
     corsHeaders,
     username
 ) {
+    if (ctx.env.SELF_HOST_DISABLE_WEB_ADMIN) {
+        return webAdminDisabledResponse(corsHeaders)
+    }
     const admin = await authenticateAdmin(request, ctx.store)
     if (!admin) {
         return jsonResponse({ error: 'Admin required' }, 403, corsHeaders)
@@ -963,6 +988,9 @@ export async function handleAdminDeleteUser(
     corsHeaders,
     username
 ) {
+    if (ctx.env.SELF_HOST_DISABLE_WEB_ADMIN) {
+        return webAdminDisabledResponse(corsHeaders)
+    }
     const admin = await authenticateAdmin(request, ctx.store)
     if (!admin) {
         return jsonResponse({ error: 'Admin required' }, 403, corsHeaders)
@@ -1000,6 +1028,9 @@ export async function handleAdminSetRegister(
     ctx,
     corsHeaders
 ) {
+    if (ctx.env.SELF_HOST_DISABLE_WEB_ADMIN) {
+        return webAdminDisabledResponse(corsHeaders)
+    }
     const admin = await authenticateAdmin(request, ctx.store)
     if (!admin) {
         return jsonResponse({ error: 'Admin required' }, 403, corsHeaders)

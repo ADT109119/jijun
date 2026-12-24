@@ -16,6 +16,7 @@
  *   PORT                 — 監聽埠號（預設 8080）
  *   SELF_HOST_ADMIN_TOKEN — 純自架模式 bootstrap token（設定後啟用 SQLite 同步）
  *   SELF_HOST_ALLOW_REGISTER — 開放公開註冊 1/0（預設 0 關閉；admin 可 runtime 切換）
+ *   SELF_HOST_DISABLE_WEB_ADMIN — 關閉網頁/API 帳號管理與註冊 1/0（預設 0；設 1 後僅允許 CLI 管理帳號）
  *   SELF_HOST_DB_PATH    — SQLite 資料庫路徑（預設 ./data/jijun.db）
  *   SELF_HOST_STATIC_DIR — 前端 build 靜態目錄（預設 ../dist；設定後同埠提供前端）
  *   BACKUP_RETENTION_COUNT — 每使用者備份保留筆數（預設 100）
@@ -90,13 +91,18 @@ if (process.env.SELF_HOST_ADMIN_TOKEN) {
     }
 
     // 註冊開關：env 預設（DB 內的 runtime 設定可覆寫，見 admin API）
+    const disableWebAdmin = process.env.SELF_HOST_DISABLE_WEB_ADMIN === '1'
     const envAllowRegister = process.env.SELF_HOST_ALLOW_REGISTER === '1'
     const dbAllowRegister = await store.getMeta('allow_register')
     const allowRegister =
         dbAllowRegister !== null
             ? dbAllowRegister === '1'
             : envAllowRegister
-    if (allowRegister) {
+    if (disableWebAdmin) {
+        console.log(
+            '[SelfHost] 網頁帳號管理：已停用（僅允許透過 CLI 管理帳號，公開註冊同步鎖定關閉）'
+        )
+    } else if (allowRegister) {
         console.log('[SelfHost] 公開註冊：已啟用')
     }
 
@@ -124,6 +130,7 @@ if (process.env.SELF_HOST_ADMIN_TOKEN) {
                     ? parsedQuota
                     : 500 * 1024 * 1024,
             SELF_HOST_ALLOW_REGISTER: allowRegister,
+            SELF_HOST_DISABLE_WEB_ADMIN: disableWebAdmin,
         },
     }
     console.log('[SelfHost] SQLite 同步已啟用 (DB: ' + store.dbPath + ')')

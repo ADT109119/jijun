@@ -1134,6 +1134,127 @@ console.log('== Batch C 安全與邊界回歸測試 ==')
     resetLimitersForTests()
 }
 
+// ──────────────────────────────────────────────
+// SELF_HOST_DISABLE_WEB_ADMIN=1（僅允許 CLI 管理帳號）
+// ──────────────────────────────────────────────
+console.log('== SELF_HOST_DISABLE_WEB_ADMIN (CLI-only mode) ==')
+{
+    const cliOnlyCtx = {
+        store,
+        env: {
+            ...ctx.env,
+            SELF_HOST_ALLOW_REGISTER: true,
+            SELF_HOST_DISABLE_WEB_ADMIN: true,
+        },
+    }
+
+    const healthCli = await req('GET', '/api/health', {}, cliOnlyCtx)
+    check(
+        'CLI-only health: webAdminEnabled=false 且 registerEnabled=false',
+        healthCli.status === 200 &&
+            healthCli.json.selfHosted === true &&
+            healthCli.json.webAdminEnabled === false &&
+            healthCli.json.registerEnabled === false,
+        healthCli.json
+    )
+
+    const regBlocked = await req(
+        'POST',
+        '/api/selfhost/register',
+        { body: { username: 'cli_blocked_user', pin: 'secret-1234' } },
+        cliOnlyCtx
+    )
+    check(
+        'CLI-only 阻擋公開註冊 → 403 WEB_ADMIN_DISABLED',
+        regBlocked.status === 403 && regBlocked.json?.code === 'WEB_ADMIN_DISABLED',
+        regBlocked.json
+    )
+
+    const adminListBlocked = await req(
+        'GET',
+        '/api/selfhost/admin/users',
+        { token: adminToken },
+        cliOnlyCtx
+    )
+    check(
+        'CLI-only 阻擋 admin/users GET → 403 WEB_ADMIN_DISABLED',
+        adminListBlocked.status === 403 &&
+            adminListBlocked.json?.code === 'WEB_ADMIN_DISABLED',
+        adminListBlocked.json
+    )
+
+    const adminCreateBlocked = await req(
+        'POST',
+        '/api/selfhost/admin/users',
+        { body: { username: 'blocked_new', pin: 'pin-1234' }, token: adminToken },
+        cliOnlyCtx
+    )
+    check(
+        'CLI-only 阻擋 admin/users POST → 403 WEB_ADMIN_DISABLED',
+        adminCreateBlocked.status === 403 &&
+            adminCreateBlocked.json?.code === 'WEB_ADMIN_DISABLED',
+        adminCreateBlocked.json
+    )
+
+    const adminResetBlocked = await req(
+        'POST',
+        '/api/selfhost/admin/users/alice/reset-pin',
+        { body: { pin: 'new-pin-1234' }, token: adminToken },
+        cliOnlyCtx
+    )
+    check(
+        'CLI-only 阻擋 admin reset-pin → 403 WEB_ADMIN_DISABLED',
+        adminResetBlocked.status === 403 &&
+            adminResetBlocked.json?.code === 'WEB_ADMIN_DISABLED',
+        adminResetBlocked.json
+    )
+
+    const adminDeleteBlocked = await req(
+        'DELETE',
+        '/api/selfhost/admin/users/bob',
+        { token: adminToken },
+        cliOnlyCtx
+    )
+    check(
+        'CLI-only 阻擋 admin delete → 403 WEB_ADMIN_DISABLED',
+        adminDeleteBlocked.status === 403 &&
+            adminDeleteBlocked.json?.code === 'WEB_ADMIN_DISABLED',
+        adminDeleteBlocked.json
+    )
+
+    const adminRegToggleBlocked = await req(
+        'PUT',
+        '/api/selfhost/admin/settings/register',
+        { body: { enabled: true }, token: adminToken },
+        cliOnlyCtx
+    )
+    check(
+        'CLI-only 阻擋 admin settings/register → 403 WEB_ADMIN_DISABLED',
+        adminRegToggleBlocked.status === 403 &&
+            adminRegToggleBlocked.json?.code === 'WEB_ADMIN_DISABLED',
+        adminRegToggleBlocked.json
+    )
+
+    // 一般登入與資料存取依然正常運作
+    const normalLogin = await req(
+        'POST',
+        '/api/selfhost/login',
+        { body: { username: 'alice', pin: 'secret-pin' } },
+        cliOnlyCtx
+    )
+    check('CLI-only 不影響既有帳號正常登入 → 200', normalLogin.status === 200, normalLogin.status)
+
+    const normalMe = await req(
+        'GET',
+        '/api/selfhost/me',
+        { token: normalLogin.json?.token },
+        cliOnlyCtx
+    )
+    check('CLI-only 不影響既有帳號 /me 查詢 → 200', normalMe.status === 200 && normalMe.json?.username === 'alice', normalMe.json)
+
+    resetLimitersForTests()
+}
+
 store.close()
 
 console.log(`\n===== ${passed} passed, ${failed} failed =====`)

@@ -240,8 +240,9 @@ export class AddPage {
                                 ${
                                     showDebtBtn
                                         ? `
-                                    <button id="toggle-debt-btn" class="size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-bg" title="標記為欠款">
+                                    <button id="toggle-debt-btn" class="relative size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-primary/5 active:scale-95 transition-all" title="標記為欠款" aria-pressed="false">
                                         <i class="fa-solid fa-handshake text-lg"></i>
+                                        <span id="debt-btn-dot" class="hidden absolute top-1.5 right-1.5 size-2 rounded-full bg-orange-500 ring-2 ring-wabi-bg"></span>
                                     </button>
                                 `
                                         : ''
@@ -249,8 +250,9 @@ export class AddPage {
                                 ${
                                     showGroupBtn
                                         ? `
-                                    <button id="toggle-group-btn" class="size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-bg" title="加入群組">
+                                    <button id="toggle-group-btn" class="relative size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-primary/5 active:scale-95 transition-all" title="加入群組" aria-pressed="false">
                                         <i class="fa-solid fa-layer-group text-lg"></i>
+                                        <span id="group-btn-dot" class="hidden absolute top-1.5 right-1.5 size-2 rounded-full bg-emerald-500 ring-2 ring-wabi-bg"></span>
                                     </button>
                                 `
                                         : ''
@@ -258,7 +260,7 @@ export class AddPage {
                                 ${
                                     showInstallmentBtn
                                         ? `
-                                    <button id="toggle-installment-btn" class="size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-bg" title="建立分期/攤提">
+                                    <button id="toggle-installment-btn" class="size-10 flex items-center justify-center rounded-full text-wabi-text-secondary hover:bg-wabi-primary/5 active:scale-95 transition-all" title="建立分期/攤提">
                                         <i class="fa-solid fa-credit-card text-lg"></i>
                                     </button>
                                 `
@@ -268,23 +270,8 @@ export class AddPage {
                             </div>
                         </div>
 
-                        <!-- Debt Panel (hidden by default) -->
-                        <div id="debt-panel" class="hidden bg-wabi-primary/10 rounded-lg p-4 mb-4 border border-wabi-primary/30">
-                            <div class="flex items-center justify-between mb-3">
-                                <span class="font-medium text-wabi-primary"><i class="fa-solid fa-handshake mr-2"></i>欠款標記</span>
-                                <button id="close-debt-panel" class="text-wabi-text-secondary hover:text-wabi-primary">
-                                    <i class="fa-solid fa-times"></i>
-                                </button>
-                            </div>
-                            <div class="flex h-9 w-full items-center justify-center rounded-lg bg-wabi-primary/5 p-1 mb-3">
-                                <button id="debt-type-receivable-add" class="debt-add-type-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium bg-wabi-income text-wabi-surface">別人欠我</button>
-                                <button id="debt-type-payable-add" class="debt-add-type-btn flex-1 h-full rounded-md px-3 py-1 text-sm font-medium text-wabi-text-secondary">我欠別人</button>
-                            </div>
-                            <select id="debt-contact-select" class="w-full p-2 bg-wabi-surface border border-wabi-border rounded-lg text-sm">
-                                <option value="">選擇聯絡人...</option>
-                            </select>
-                            <p class="text-xs text-wabi-text-secondary mt-2">儲存時將同時建立欠款記錄</p>
-                        </div>
+                        <!-- Active Debt / Group Summary Chips -->
+                        <div id="add-active-tags-bar" class="hidden flex-wrap items-center gap-2 px-1 pb-2.5"></div>
 
                         <!-- Installment Panel (hidden by default) -->
                         <div id="installment-panel" class="hidden bg-blue-500/10 rounded-lg p-4 mb-4 border border-blue-500/30">
@@ -348,53 +335,6 @@ export class AddPage {
                             <p class="text-xs text-wabi-text-secondary mt-2">金額/分類/日期由上方記帳欄位帶入，儲存時自動建立分期計畫。</p>
                         </div>
 
-                        <!-- Group Panel (hidden by default) -->
-                        <div id="group-panel" class="hidden bg-emerald-500/10 rounded-lg p-4 mb-4 border border-emerald-500/30">
-                            <div class="flex items-center justify-between mb-3">
-                                <span class="font-medium text-emerald-600"><i class="fa-solid fa-layer-group mr-2"></i>明細群組</span>
-                                <button id="close-group-panel" class="text-wabi-text-secondary hover:text-emerald-600">
-                                    <i class="fa-solid fa-times"></i>
-                                </button>
-                            </div>
-                            <!-- 搜尋（全量清單直接顯示於下方；全量細選走底部「查看全部」） -->
-                            <div class="flex items-center gap-2 bg-wabi-surface border border-wabi-border rounded-xl px-3 py-2 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 transition-all shadow-sm mb-2">
-                                <i class="fa-solid fa-magnifying-glass text-wabi-text-secondary text-xs shrink-0"></i>
-                                <input type="text" id="custom-group-search-input" placeholder="搜尋群組名稱..." class="w-full text-sm bg-transparent text-wabi-text-primary border-none outline-none ring-0 focus:border-none focus:outline-none focus:ring-0 appearance-none shadow-none placeholder:text-wabi-text-secondary/60" autocomplete="off" style="border: none !important; outline: none !important; box-shadow: none !important;" />
-                            </div>
-
-                            <!-- 已選群組卡片（同時是管理卡片：細節/改名/刪除） -->
-                            <div id="selected-group-card" class="hidden flex-col p-3 mb-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs">
-                                <div class="flex items-center justify-between gap-2">
-                                    <div class="flex items-center gap-2 min-w-0">
-                                        <i class="fa-solid fa-circle-check text-emerald-500 text-sm shrink-0"></i>
-                                        <span class="text-wabi-text-secondary shrink-0">已選：</span>
-                                        <span id="selected-group-name-display" class="font-bold text-sm text-emerald-700 dark:text-emerald-400 truncate">未選擇</span>
-                                    </div>
-                                    <button type="button" id="clear-selected-group-btn" class="text-xs px-2.5 py-1 bg-wabi-surface text-wabi-text-secondary hover:text-wabi-expense border border-wabi-border rounded-md transition-colors shrink-0">
-                                        <i class="fa-solid fa-unlink mr-1"></i>取消關聯
-                                    </button>
-                                </div>
-                                <div id="selected-group-actions" class="hidden items-center gap-2 mt-2.5 pt-2.5 border-t border-emerald-500/20">
-                                    <button type="button" data-group-mgmt="detail" class="group-mgmt-btn flex-1 px-2 py-1.5 text-xs font-medium text-wabi-primary border border-wabi-primary/40 rounded-lg hover:bg-wabi-primary/5 transition-colors">細節</button>
-                                    <button type="button" data-group-mgmt="rename" title="改名" class="group-mgmt-btn size-8 flex items-center justify-center text-xs text-wabi-text-secondary border border-wabi-border rounded-lg hover:text-wabi-primary transition-colors">
-                                        <i class="fa-solid fa-pen"></i>
-                                    </button>
-                                    <button type="button" data-group-mgmt="delete" title="刪除" class="group-mgmt-btn size-8 flex items-center justify-center text-xs text-wabi-text-secondary border border-wabi-border rounded-lg hover:text-wabi-expense transition-colors">
-                                        <i class="fa-solid fa-trash-can"></i>
-                                    </button>
-                                </div>
-                            </div>
-
-                            <!-- 群組清單（近期 5 筆 + 建立行；整行可點、每行含 ⋯ 管理） -->
-                            <div class="text-[11px] font-medium text-wabi-text-secondary px-1 mb-1 flex items-center justify-between">
-                                <span>近期群組 (點擊選取)</span>
-                                <span class="text-[10px] opacity-70">未結清優先</span>
-                            </div>
-                            <div id="custom-group-quick-list" class="bg-wabi-surface border border-wabi-border rounded-xl shadow-sm max-h-64 overflow-y-auto divide-y divide-wabi-border text-sm">
-                                <!-- 動態渲染近 5 筆預設/過濾群組 + 「建立新群組」行 -->
-                            </div>
-                        </div>
-
                         <!-- Type Switcher & Amount -->
                         <div class="px-4">
                             <div class="flex h-11 w-full items-center justify-center rounded-xl bg-wabi-primary/5 p-1 mb-4">
@@ -443,6 +383,117 @@ export class AddPage {
                     </div>
                     <div id="keypad-grid" class="${keypadGridCols} gap-px bg-wabi-keypad/80">
                         ${keypadKeys.map(k => this.createKeypadButton(k, isEditMode, calculatorModeEnabled)).join('')}
+                    </div>
+                </div>
+
+                <!-- Debt Modal (hidden by default) -->
+                <div id="debt-panel" class="hidden fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="debt-modal-title">
+                    <div class="bg-wabi-bg border border-wabi-border rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+                        <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-wabi-border/60 shrink-0">
+                            <span id="debt-modal-title" class="font-bold text-base text-wabi-primary flex items-center gap-2">
+                                <span class="size-7 rounded-lg bg-orange-500/15 text-orange-600 flex items-center justify-center text-sm"><i class="fa-solid fa-handshake"></i></span>
+                                <span>欠款標記</span>
+                            </span>
+                            <button type="button" id="close-debt-panel" class="size-8 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-surface transition-colors" aria-label="關閉欠款視窗">
+                                <i class="fa-solid fa-xmark text-lg"></i>
+                            </button>
+                        </div>
+                        <div class="p-5 overflow-y-auto space-y-4 flex-1 wabi-scrollbar">
+                            <div>
+                                <p class="text-xs font-medium text-wabi-text-secondary mb-2">借貸方向</p>
+                                <div class="flex h-10 w-full items-center justify-center rounded-xl bg-wabi-primary/5 p-1">
+                                    <button type="button" id="debt-type-receivable-add" class="debt-add-type-btn flex-1 h-full rounded-lg px-3 py-1 text-sm font-medium bg-wabi-income text-wabi-surface transition-colors">別人欠我</button>
+                                    <button type="button" id="debt-type-payable-add" class="debt-add-type-btn flex-1 h-full rounded-lg px-3 py-1 text-sm font-medium text-wabi-text-secondary transition-colors">我欠別人</button>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="flex items-center justify-between mb-2">
+                                    <p class="text-xs font-medium text-wabi-text-secondary">選擇對象（點選即可套用，再點可取消）</p>
+                                    <button type="button" id="debt-quick-add-contact-btn" class="text-xs font-medium text-wabi-primary hover:underline flex items-center gap-1">
+                                        <i class="fa-solid fa-plus text-[10px]"></i>新增聯絡人
+                                    </button>
+                                </div>
+                                <div id="debt-contact-list" class="flex flex-wrap gap-2 max-h-48 overflow-y-auto wabi-scrollbar">
+                                    <!-- 動態渲染聯絡人標籤 -->
+                                </div>
+                                <select id="debt-contact-select" class="hidden" aria-hidden="true">
+                                    <option value="">選擇聯絡人...</option>
+                                </select>
+                            </div>
+                            <p class="text-xs text-wabi-text-secondary leading-relaxed">
+                                <i class="fa-solid fa-circle-info mr-1 text-orange-500"></i>套用後儲存紀錄時將同時建立欠款記錄；關閉視窗不會清除已選項目。
+                            </p>
+                        </div>
+                        <div class="flex items-center gap-2.5 px-5 py-3.5 border-t border-wabi-border/60 bg-wabi-bg shrink-0">
+                            <button type="button" id="clear-debt-btn" class="hidden px-4 py-2.5 text-sm font-medium text-wabi-expense border border-wabi-expense/40 bg-wabi-surface hover:bg-wabi-expense/10 rounded-xl transition-colors shrink-0">
+                                <i class="fa-solid fa-unlink mr-1"></i>取消欠款
+                            </button>
+                            <button type="button" id="confirm-debt-modal-btn" class="flex-1 py-2.5 bg-wabi-primary text-wabi-surface font-bold text-sm rounded-xl hover:opacity-90 transition-opacity">
+                                關閉
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Group Modal (hidden by default) -->
+                <div id="group-panel" class="hidden fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="group-modal-title">
+                    <div class="bg-wabi-bg border border-wabi-border rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+                        <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-wabi-border/60 shrink-0">
+                            <span id="group-modal-title" class="font-bold text-base text-wabi-primary flex items-center gap-2">
+                                <span class="size-7 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center text-sm"><i class="fa-solid fa-layer-group"></i></span>
+                                <span>明細群組</span>
+                            </span>
+                            <button type="button" id="close-group-panel" class="size-8 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-surface transition-colors" aria-label="關閉群組視窗">
+                                <i class="fa-solid fa-xmark text-lg"></i>
+                            </button>
+                        </div>
+                        <div class="p-4 overflow-y-auto space-y-3 flex-1 wabi-scrollbar">
+                            <!-- 搜尋框 -->
+                            <div class="flex items-center gap-2 bg-wabi-surface border border-wabi-border rounded-xl px-3 py-2 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 transition-all shadow-sm">
+                                <i class="fa-solid fa-magnifying-glass text-wabi-text-secondary text-xs shrink-0"></i>
+                                <input type="text" id="custom-group-search-input" placeholder="搜尋群組名稱..." class="w-full text-sm bg-transparent text-wabi-text-primary border-none outline-none ring-0 focus:border-none focus:outline-none focus:ring-0 appearance-none shadow-none placeholder:text-wabi-text-secondary/60" autocomplete="off" style="border: none !important; outline: none !important; box-shadow: none !important;" />
+                            </div>
+
+                            <!-- 已選群組卡片（管理卡片：細節/改名/刪除/取消關聯） -->
+                            <div id="selected-group-card" class="hidden flex-col p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex items-center gap-2 min-w-0">
+                                        <i class="fa-solid fa-circle-check text-emerald-500 text-sm shrink-0"></i>
+                                        <span class="text-wabi-text-secondary shrink-0">已選：</span>
+                                        <span id="selected-group-name-display" class="font-bold text-sm text-emerald-700 dark:text-emerald-400 truncate">未選擇</span>
+                                    </div>
+                                    <button type="button" id="clear-selected-group-btn" class="text-xs px-2.5 py-1 bg-wabi-surface text-wabi-text-secondary hover:text-wabi-expense border border-wabi-border rounded-md transition-colors shrink-0">
+                                        <i class="fa-solid fa-unlink mr-1"></i>取消關聯
+                                    </button>
+                                </div>
+                                <div id="selected-group-actions" class="hidden items-center gap-2 mt-2.5 pt-2.5 border-t border-emerald-500/20">
+                                    <button type="button" data-group-mgmt="detail" class="group-mgmt-btn flex-1 px-2 py-1.5 text-xs font-medium text-wabi-primary border border-wabi-primary/40 rounded-lg hover:bg-wabi-primary/5 transition-colors">細節</button>
+                                    <button type="button" data-group-mgmt="rename" title="改名" class="group-mgmt-btn size-8 flex items-center justify-center text-xs text-wabi-text-secondary border border-wabi-border rounded-lg hover:text-wabi-primary transition-colors">
+                                        <i class="fa-solid fa-pen"></i>
+                                    </button>
+                                    <button type="button" data-group-mgmt="delete" title="刪除" class="group-mgmt-btn size-8 flex items-center justify-center text-xs text-wabi-text-secondary border border-wabi-border rounded-lg hover:text-wabi-expense transition-colors">
+                                        <i class="fa-solid fa-trash-can"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- 全部群組清單（未結清優先 + 建立行；點選即套用並關閉） -->
+                            <div class="text-[11px] font-medium text-wabi-text-secondary px-1 flex items-center justify-between">
+                                <span>選擇群組（點擊套用）</span>
+                                <span class="text-[10px] opacity-70">未結清優先</span>
+                            </div>
+                            <div id="custom-group-quick-list" class="bg-wabi-surface border border-wabi-border rounded-xl shadow-sm max-h-[42vh] overflow-y-auto divide-y divide-wabi-border text-sm wabi-scrollbar">
+                                <!-- 動態渲染群組 + 「建立新群組」行 -->
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2.5 px-5 py-3.5 border-t border-wabi-border/60 bg-wabi-bg shrink-0">
+                            <button type="button" id="clear-group-modal-btn" class="hidden px-4 py-2.5 text-sm font-medium text-wabi-expense border border-wabi-expense/40 bg-wabi-surface hover:bg-wabi-expense/10 rounded-xl transition-colors shrink-0">
+                                <i class="fa-solid fa-unlink mr-1"></i>取消關聯
+                            </button>
+                            <button type="button" id="confirm-group-modal-btn" class="flex-1 py-2.5 bg-wabi-primary text-wabi-surface font-bold text-sm rounded-xl hover:opacity-90 transition-opacity">
+                                關閉
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -526,18 +577,139 @@ export class AddPage {
         )
         const debtPanel = document.getElementById('debt-panel')
         const toggleDebtBtn = document.getElementById('toggle-debt-btn')
+        const activeTagsBar = document.getElementById('add-active-tags-bar')
 
-        // 欠款面板：可見性（純視覺）與「是否已設定」分離
-        // 右上角按鈕 active ⇔ 已選聯絡人；收起面板時保留設定
+        // 欠款與群組共用狀態（供頂部精簡已套用標籤列同步顯示與一鍵取消）
+        let debtContactsCache = []
+        let existingDebtMeta = null
+        let selectedGroupObj = null
+        let openDebtModalFn = null
+        let openGroupModalFn = null
+        let clearGroupConfigFn = null
+
+        const renderActiveTagsBar = () => {
+            if (!activeTagsBar) return
+            const chips = []
+
+            if (existingDebtMeta) {
+                const { debt, contactName, remainingAmount } = existingDebtMeta
+                const dirLabel = debt.type === 'receivable' ? '別人欠我' : '我欠別人'
+                const statusLabel = debt.settled
+                    ? '已還清'
+                    : `剩餘 ${formatCurrency(remainingAmount)}`
+                chips.push(`
+                    <div class="inline-flex items-center gap-1 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-700 dark:text-orange-300 text-xs font-medium pl-2.5 pr-2.5 py-1 max-w-full">
+                        <button type="button" id="edit-active-debt-chip" class="inline-flex items-center gap-1.5 min-w-0 hover:opacity-80 transition-opacity">
+                            <i class="fa-solid fa-handshake shrink-0"></i>
+                            <span class="truncate">${escapeHTML(dirLabel)} · ${escapeHTML(contactName)} (${escapeHTML(statusLabel)})</span>
+                        </button>
+                    </div>
+                `)
+            } else if (debtEnabled && debtContactId !== null) {
+                const contact = debtContactsCache.find(c => c.id === debtContactId)
+                const contactName = contact?.name || '已選對象'
+                const dirLabel = debtType === 'receivable' ? '別人欠我' : '我欠別人'
+                chips.push(`
+                    <div class="inline-flex items-center gap-1 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-700 dark:text-orange-300 text-xs font-medium pl-2.5 pr-1 py-1 max-w-full">
+                        <button type="button" id="edit-active-debt-chip" class="inline-flex items-center gap-1.5 min-w-0 hover:opacity-80 transition-opacity">
+                            <i class="fa-solid fa-handshake shrink-0"></i>
+                            <span class="truncate">${escapeHTML(dirLabel)} · ${escapeHTML(contactName)}</span>
+                        </button>
+                        <button type="button" id="quick-clear-debt-chip" class="size-5 rounded-full flex items-center justify-center hover:bg-orange-500/20 transition-colors shrink-0" title="取消欠款標記" aria-label="取消欠款標記">
+                            <i class="fa-solid fa-xmark text-[11px]"></i>
+                        </button>
+                    </div>
+                `)
+            }
+
+            if (selectedGroupObj) {
+                chips.push(`
+                    <div class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-medium pl-2.5 pr-1 py-1 max-w-full">
+                        <button type="button" id="edit-active-group-chip" class="inline-flex items-center gap-1.5 min-w-0 hover:opacity-80 transition-opacity">
+                            <i class="fa-solid fa-layer-group shrink-0"></i>
+                            <span class="truncate">${escapeHTML(selectedGroupObj.name)}</span>
+                        </button>
+                        <button type="button" id="quick-clear-group-chip" class="size-5 rounded-full flex items-center justify-center hover:bg-emerald-500/20 transition-colors shrink-0" title="取消群組關聯" aria-label="取消群組關聯">
+                            <i class="fa-solid fa-xmark text-[11px]"></i>
+                        </button>
+                    </div>
+                `)
+            }
+
+            if (chips.length === 0) {
+                activeTagsBar.innerHTML = ''
+                activeTagsBar.classList.add('hidden')
+                activeTagsBar.classList.remove('flex')
+                return
+            }
+
+            activeTagsBar.innerHTML = chips.join('')
+            activeTagsBar.classList.remove('hidden')
+            activeTagsBar.classList.add('flex')
+
+            activeTagsBar
+                .querySelector('#edit-active-debt-chip')
+                ?.addEventListener('click', () => {
+                    if (existingDebtMeta) {
+                        document
+                            .getElementById('debt-info-panel')
+                            ?.classList.remove('hidden')
+                    } else if (typeof openDebtModalFn === 'function') {
+                        openDebtModalFn()
+                    }
+                })
+            activeTagsBar
+                .querySelector('#quick-clear-debt-chip')
+                ?.addEventListener('click', () => {
+                    clearDebtConfig()
+                })
+            activeTagsBar
+                .querySelector('#edit-active-group-chip')
+                ?.addEventListener('click', () => {
+                    if (typeof openGroupModalFn === 'function') {
+                        openGroupModalFn()
+                    }
+                })
+            activeTagsBar
+                .querySelector('#quick-clear-group-chip')
+                ?.addEventListener('click', () => {
+                    if (typeof clearGroupConfigFn === 'function') {
+                        clearGroupConfigFn()
+                    }
+                })
+        }
+
+        // 欠款 Modal：可見性（純視覺）與「是否已設定」分離
+        // 右上角按鈕 active ⇔ 已選聯絡人（或編輯模式已關聯欠款）；關閉 Modal 時保留設定
         let debtPanelOpen = false
-        const isDebtConfigured = () => debtContactId !== null
+        const isDebtConfigured = () => debtContactId !== null || !!existingDebtMeta
+        const updateDebtModalFooter = () => {
+            const clearBtn = document.getElementById('clear-debt-btn')
+            const confirmBtn = document.getElementById('confirm-debt-modal-btn')
+            const configured = debtContactId !== null
+            if (clearBtn) clearBtn.classList.toggle('hidden', !configured)
+            if (confirmBtn) confirmBtn.textContent = configured ? '完成' : '關閉'
+        }
         const updateDebtBtn = () => {
             debtEnabled = isDebtConfigured()
-            // 欠款功能未開啟時 toggleDebtBtn 不存在（條件渲染）
-            if (!toggleDebtBtn) return
-            toggleDebtBtn.classList.toggle('text-orange-500', debtEnabled)
-            toggleDebtBtn.classList.toggle('bg-orange-500/10', debtEnabled)
-            toggleDebtBtn.classList.toggle('text-wabi-text-secondary', !debtEnabled)
+            if (toggleDebtBtn) {
+                toggleDebtBtn.classList.toggle('text-orange-600', debtEnabled)
+                toggleDebtBtn.classList.toggle('bg-orange-500/15', debtEnabled)
+                toggleDebtBtn.classList.toggle('ring-1', debtEnabled)
+                toggleDebtBtn.classList.toggle('ring-orange-500/40', debtEnabled)
+                toggleDebtBtn.classList.toggle(
+                    'text-wabi-text-secondary',
+                    !debtEnabled
+                )
+                toggleDebtBtn.setAttribute(
+                    'aria-pressed',
+                    debtEnabled ? 'true' : 'false'
+                )
+                const dot = document.getElementById('debt-btn-dot')
+                if (dot) dot.classList.toggle('hidden', !debtEnabled)
+            }
+            updateDebtModalFooter()
+            renderActiveTagsBar()
         }
         const setDebtPanelOpen = open => {
             debtPanelOpen = open
@@ -551,7 +723,11 @@ export class AddPage {
             if (sel) sel.value = ''
             // 重置欠款類型按鈕為預設（別人欠我）
             document.querySelectorAll('.debt-add-type-btn').forEach(b => {
-                b.classList.remove('bg-wabi-income', 'bg-wabi-expense', 'text-wabi-surface')
+                b.classList.remove(
+                    'bg-wabi-income',
+                    'bg-wabi-expense',
+                    'text-wabi-surface'
+                )
                 b.classList.add('text-wabi-text-secondary')
             })
             const recv = document.getElementById('debt-type-receivable-add')
@@ -559,6 +735,21 @@ export class AddPage {
                 recv.classList.remove('text-wabi-text-secondary')
                 recv.classList.add('bg-wabi-income', 'text-wabi-surface')
             }
+            // 同步更新 Modal 內的聯絡人標籤高亮
+            document.querySelectorAll('.debt-contact-pill').forEach(pill => {
+                pill.classList.remove(
+                    'bg-orange-500/15',
+                    'border-orange-500',
+                    'text-orange-700',
+                    'font-semibold'
+                )
+                pill.classList.add(
+                    'bg-wabi-surface',
+                    'border-wabi-border',
+                    'text-wabi-text-primary'
+                )
+                pill.querySelector('.debt-contact-check')?.classList.add('hidden')
+            })
             updateDebtBtn()
         }
 
@@ -606,41 +797,84 @@ export class AddPage {
             }
         }
 
-        // Setup debt panel if available
+        // Setup debt modal if available
         if (toggleDebtBtn && debtPanel) {
-            const loadContacts = async (selectedId = null) => {
-                const contacts = await this.app.dataService.getContacts()
+            const renderDebtContactPills = () => {
+                const listEl = document.getElementById('debt-contact-list')
                 const select = document.getElementById('debt-contact-select')
                 if (select) {
                     select.innerHTML =
                         `<option value="">選擇聯絡人...</option>` +
-                        contacts
+                        debtContactsCache
                             .map(
                                 c =>
-                                    `<option value="${c.id}" ${selectedId !== null && c.id === selectedId ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
+                                    `<option value="${c.id}" ${debtContactId !== null && c.id === debtContactId ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
                             )
                             .join('') +
                         `<option value="__new__">+ 新增聯絡人</option>`
                 }
+                if (!listEl) return
+                if (debtContactsCache.length === 0) {
+                    listEl.innerHTML = `
+                        <div class="w-full py-4 text-center text-xs text-wabi-text-secondary bg-wabi-surface/60 border border-dashed border-wabi-border rounded-xl">
+                            尚未建立聯絡人，請點擊右上方「新增聯絡人」
+                        </div>
+                    `
+                    return
+                }
+                listEl.innerHTML = debtContactsCache
+                    .map(c => {
+                        const isSelected = debtContactId === c.id
+                        return `
+                            <button type="button" data-contact-id="${c.id}" class="debt-contact-pill inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm border transition-all active:scale-95 ${
+                                isSelected
+                                    ? 'bg-orange-500/15 border-orange-500 text-orange-700 dark:text-orange-300 font-semibold'
+                                    : 'bg-wabi-surface border-wabi-border text-wabi-text-primary hover:border-orange-400'
+                            }">
+                                <i class="debt-contact-check fa-solid fa-check text-xs text-orange-500 ${isSelected ? '' : 'hidden'}"></i>
+                                <span>${escapeHTML(c.name)}</span>
+                            </button>
+                        `
+                    })
+                    .join('')
+
+                listEl.querySelectorAll('.debt-contact-pill').forEach(pill => {
+                    pill.addEventListener('click', () => {
+                        const cid = parseInt(pill.dataset.contactId, 10)
+                        // 點擊已選聯絡人可再次取消選取，否則直接套用
+                        debtContactId = debtContactId === cid ? null : cid
+                        if (select) select.value = debtContactId ? String(debtContactId) : ''
+                        renderDebtContactPills()
+                        updateDebtBtn()
+                    })
+                })
             }
 
-            // 快速新增聯絡人（新增記帳頁內嵌）
+            const loadContacts = async (selectedId = null) => {
+                debtContactsCache = await this.app.dataService.getContacts()
+                if (selectedId !== null) {
+                    debtContactId = selectedId
+                }
+                renderDebtContactPills()
+            }
+
+            // 快速新增聯絡人（新增記帳頁內嵌，層級高於欠款 Modal）
             const showQuickAddContactModal = () => {
                 const modal = document.createElement('div')
                 modal.id = 'quick-add-contact-modal'
                 modal.className =
-                    'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
+                    'fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4'
                 modal.innerHTML = `
-                    <div class="bg-wabi-bg rounded-lg max-w-sm w-full p-6">
-                        <h3 class="text-lg font-semibold mb-4 text-wabi-primary">新增聯絡人</h3>
-                        <div class="mb-6">
+                    <div class="bg-wabi-bg border border-wabi-border rounded-2xl max-w-sm w-full p-6 shadow-2xl">
+                        <h3 class="text-lg font-bold mb-4 text-wabi-primary">新增聯絡人</h3>
+                        <div class="mb-5">
                             <label class="text-sm font-medium text-wabi-text-primary mb-2 block">名稱</label>
                             <input type="text" id="quick-contact-name" placeholder="輸入聯絡人名稱"
-                                class="w-full p-3 bg-wabi-surface border border-wabi-border rounded-lg text-wabi-text-primary">
+                                class="w-full p-3 bg-wabi-surface border border-wabi-border rounded-xl text-wabi-text-primary">
                         </div>
                         <div class="flex space-x-3">
-                            <button id="quick-contact-save" class="flex-1 bg-wabi-primary hover:bg-wabi-primary/90 text-wabi-surface font-bold py-3 rounded-lg transition-colors">新增</button>
-                            <button id="quick-contact-cancel" class="px-6 bg-wabi-border hover:bg-wabi-border text-wabi-text-primary py-3 rounded-lg transition-colors">取消</button>
+                            <button type="button" id="quick-contact-save" class="flex-1 bg-wabi-primary hover:bg-wabi-primary/90 text-wabi-surface font-bold py-3 rounded-xl transition-colors">新增</button>
+                            <button type="button" id="quick-contact-cancel" class="px-6 bg-wabi-surface border border-wabi-border text-wabi-text-primary py-3 rounded-xl transition-colors">取消</button>
                         </div>
                     </div>
                 `
@@ -655,58 +889,101 @@ export class AddPage {
                 setTimeout(() => {
                     modal.querySelector('#quick-contact-name').focus()
                 }, 100)
+                const submitContact = async () => {
+                    const name = modal
+                        .querySelector('#quick-contact-name')
+                        .value.trim()
+                    if (!name) {
+                        customAlert('請輸入聯絡人名稱')
+                        return
+                    }
+                    // 檢查同帳本是否已存在同名聯絡人，若存在則直接選用
+                    const existingContacts = await this.app.dataService.getContacts()
+                    const normName = name.toLowerCase()
+                    const existing = existingContacts.find(
+                        c => (c.name || '').trim().toLowerCase() === normName
+                    )
+                    if (existing) {
+                        closeModal()
+                        await loadContacts(existing.id)
+                        updateDebtBtn()
+                        showToast('已選取現有同名聯絡人', 'info')
+                        return
+                    }
+                    const newId = await this.app.dataService.addContact({
+                        name,
+                    })
+                    closeModal()
+                    await loadContacts(newId)
+                    updateDebtBtn()
+                    showToast('已新增聯絡人', 'success')
+                }
                 modal
                     .querySelector('#quick-contact-save')
-                    .addEventListener('click', async () => {
-                        const name = modal
-                            .querySelector('#quick-contact-name')
-                            .value.trim()
-                        if (!name) {
-                            customAlert('請輸入聯絡人名稱')
-                            return
+                    .addEventListener('click', submitContact)
+                modal
+                    .querySelector('#quick-contact-name')
+                    ?.addEventListener('keydown', e => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault()
+                            submitContact()
                         }
-                        // 檢查同帳本是否已存在同名聯絡人，若存在則直接選用
-                        const existingContacts = await this.app.dataService.getContacts()
-                        const normName = name.toLowerCase()
-                        const existing = existingContacts.find(c => (c.name || '').trim().toLowerCase() === normName)
-                        if (existing) {
-                            closeModal()
-                            await loadContacts(existing.id)
-                            debtContactId = existing.id
-                            updateDebtBtn()
-                            showToast('已選取現有同名聯絡人', 'info')
-                            return
-                        }
-                        const newId = await this.app.dataService.addContact({
-                            name,
-                        })
-                        closeModal()
-                        await loadContacts(newId)
-                        debtContactId = newId
-                        updateDebtBtn()
-                        showToast('已新增聯絡人', 'success')
                     })
             }
 
-            toggleDebtBtn.addEventListener('click', async () => {
-                const willOpen = !debtPanelOpen
+            openDebtModalFn = async () => {
                 // 互斥：欠款與分期同時只保留一方的設定
-                // （點任一按鈕即生效，含「收起後再切換」的情況）
                 setInstallmentPanelOpen(false)
                 clearInstallmentConfig()
-                setDebtPanelOpen(willOpen)
-                if (willOpen) {
-                    await loadContacts(debtContactId)
+                setDebtPanelOpen(true)
+                await loadContacts(debtContactId)
+                updateDebtModalFooter()
+            }
+
+            toggleDebtBtn.addEventListener('click', async () => {
+                if (existingDebtMeta) {
+                    const infoPanel = document.getElementById('debt-info-panel')
+                    if (infoPanel) {
+                        infoPanel.classList.toggle('hidden')
+                    }
+                    return
                 }
+                if (debtPanelOpen) {
+                    setDebtPanelOpen(false)
+                    return
+                }
+                await openDebtModalFn()
             })
 
+            // 關閉 Modal（X / 背景點擊 / 完成按鈕）：保留已選取設定，不誤清
             document
                 .getElementById('close-debt-panel')
                 ?.addEventListener('click', () => {
-                    // X = 取消：清空欠款設定並關閉面板（避免按錯後直接儲存）
-                    // 「收合但保留設定」請用右上角按鈕（再點一次）
+                    setDebtPanelOpen(false)
+                })
+            document
+                .getElementById('confirm-debt-modal-btn')
+                ?.addEventListener('click', () => {
+                    setDebtPanelOpen(false)
+                })
+            debtPanel.addEventListener('click', e => {
+                if (e.target === debtPanel) {
+                    setDebtPanelOpen(false)
+                }
+            })
+
+            // 明確取消欠款標記：清空設定並關閉 Modal
+            document
+                .getElementById('clear-debt-btn')
+                ?.addEventListener('click', () => {
                     clearDebtConfig()
                     setDebtPanelOpen(false)
+                })
+
+            document
+                .getElementById('debt-quick-add-contact-btn')
+                ?.addEventListener('click', () => {
+                    showQuickAddContactModal()
                 })
 
             document.querySelectorAll('.debt-add-type-btn').forEach(btn => {
@@ -734,6 +1011,7 @@ export class AddPage {
                         )
                     }
                     btn.classList.remove('text-wabi-text-secondary')
+                    renderActiveTagsBar()
                 })
             })
 
@@ -746,7 +1024,8 @@ export class AddPage {
                         e.target.value = debtContactId || ''
                         return
                     }
-                    debtContactId = val ? parseInt(val) : null
+                    debtContactId = val ? parseInt(val, 10) : null
+                    renderDebtContactPills()
                     updateDebtBtn()
                 })
         }
@@ -1005,49 +1284,96 @@ export class AddPage {
             })
         }
 
-        // --- Group Panel ---
+        // --- Group Modal ---
         const groupPanel = document.getElementById('group-panel')
         const toggleGroupBtn = document.getElementById('toggle-group-btn')
         let groupEnabled = false
         let selectedGroupId = null
         let groupCleared = false // 使用者明確「清除選取/取消關聯」→ 儲存時移除群組
         let groupEditPrefilled = false // 編輯模式已預填選取（只預填一次）
-        let applyEditGroupPrefill = null // closure hook：由群組面板區塊設定，供編輯預載呼叫
+        let applyEditGroupPrefill = null // closure hook：由群組區塊設定，供編輯預載呼叫
 
-        // 群組面板：可見性與「是否已設定」分離
-        // 右上角按鈕 active ⇔ 已選群組；收起面板時保留設定
-        // （「建立即生效」後，建立＝立即 createGroup + 選取，不再有「建立中未選取」狀態）
+        // 群組 Modal：可見性與「是否已設定」分離
+        // 右上角按鈕 active ⇔ 已選群組；關閉 Modal 時保留設定
         let groupPanelOpen = false
         const isGroupConfigured = () => selectedGroupId !== null
+        const updateGroupModalFooter = () => {
+            const clearBtn = document.getElementById('clear-group-modal-btn')
+            const confirmBtn = document.getElementById('confirm-group-modal-btn')
+            const configured = isGroupConfigured()
+            if (clearBtn) clearBtn.classList.toggle('hidden', !configured)
+            if (confirmBtn) confirmBtn.textContent = configured ? '完成' : '關閉'
+        }
         const updateGroupBtn = () => {
             groupEnabled = isGroupConfigured()
-            if (!toggleGroupBtn) return
-            toggleGroupBtn.classList.toggle('text-emerald-500', groupEnabled)
-            toggleGroupBtn.classList.toggle('bg-emerald-500/10', groupEnabled)
-            toggleGroupBtn.classList.toggle('text-wabi-text-secondary', !groupEnabled)
+            if (toggleGroupBtn) {
+                toggleGroupBtn.classList.toggle('text-emerald-600', groupEnabled)
+                toggleGroupBtn.classList.toggle('bg-emerald-500/15', groupEnabled)
+                toggleGroupBtn.classList.toggle('ring-1', groupEnabled)
+                toggleGroupBtn.classList.toggle('ring-emerald-500/40', groupEnabled)
+                toggleGroupBtn.classList.toggle(
+                    'text-wabi-text-secondary',
+                    !groupEnabled
+                )
+                toggleGroupBtn.setAttribute(
+                    'aria-pressed',
+                    groupEnabled ? 'true' : 'false'
+                )
+                const dot = document.getElementById('group-btn-dot')
+                if (dot) dot.classList.toggle('hidden', !groupEnabled)
+            }
+            updateGroupModalFooter()
+            renderActiveTagsBar()
         }
         const setGroupPanelOpen = open => {
             groupPanelOpen = open
             if (!groupPanel) return
             groupPanel.classList.toggle('hidden', !open)
+            if (!open) {
+                document.getElementById('group-mgmt-menu')?.remove()
+            }
         }
 
         if (toggleGroupBtn && groupPanel) {
-            // Toggle panel
+            openGroupModalFn = async () => {
+                setGroupPanelOpen(true)
+                await loadGroupList()
+                updateGroupModalFooter()
+            }
+
+            // Toggle modal
             toggleGroupBtn.addEventListener('click', async () => {
-                const willOpen = !groupPanelOpen
-                setGroupPanelOpen(willOpen)
-                if (willOpen) {
-                    await loadGroupList()
+                if (groupPanelOpen) {
+                    setGroupPanelOpen(false)
+                    return
+                }
+                await openGroupModalFn()
+            })
+
+            // 關閉 Modal（X / 背景點擊 / 完成按鈕）：保留已選群組，不誤清
+            document
+                .getElementById('close-group-panel')
+                ?.addEventListener('click', () => {
+                    setGroupPanelOpen(false)
+                })
+            document
+                .getElementById('confirm-group-modal-btn')
+                ?.addEventListener('click', () => {
+                    setGroupPanelOpen(false)
+                })
+            groupPanel.addEventListener('click', e => {
+                if (e.target === groupPanel) {
+                    setGroupPanelOpen(false)
                 }
             })
 
-            // 關閉＝取消：清空群組設定並關閉面板（避免按錯後直接儲存）
-            // 「收合但保留設定」請用右上角按鈕（再點一次）
-            document.getElementById('close-group-panel')?.addEventListener('click', () => {
-                clearGroupConfig()
-                setGroupPanelOpen(false)
-            })
+            // Footer「取消關聯」按鈕：清空群組並關閉 Modal
+            document
+                .getElementById('clear-group-modal-btn')
+                ?.addEventListener('click', () => {
+                    clearGroupConfig()
+                    setGroupPanelOpen(false)
+                })
 
             // 建立即生效：輸入框 Enter/「建立」→ 立即建立群組並自動選取
             // （與群組管理頁同語義：群組是獨立資源，記帳存不存、群組都已存在）
@@ -1056,7 +1382,7 @@ export class AddPage {
                 const createRow = quickList?.querySelector('#group-create-row')
                 if (!createRow) return
                 createRow.innerHTML = `
-                    <div class="flex items-center gap-2 py-2">
+                    <div class="flex items-center gap-2 p-2.5">
                         <input type="text" id="group-name-input" maxlength="50" placeholder="群組名稱（如：7/15 台北出差）"
                             class="flex-1 min-w-0 p-2 bg-wabi-bg border border-emerald-500 rounded-lg text-sm outline-none focus:ring-2 focus:ring-emerald-500/20" autocomplete="off" />
                         <button type="button" id="group-create-confirm" class="shrink-0 px-3 py-2 bg-emerald-500 text-white rounded-lg text-sm font-medium hover:bg-emerald-600 transition-colors">建立</button>
@@ -1077,8 +1403,9 @@ export class AddPage {
                         const created = allCachedGroups.find(g => g.id === newId)
                         if (created) {
                             updateGroupSelectUI(created)
+                            setGroupPanelOpen(false)
                         }
-                        showToast('已建立群組「' + name + '」', 'success')
+                        showToast('已建立並套用群組「' + name + '」', 'success')
                     } catch (e) {
                         console.error('Failed to create group:', e)
                         showToast('建立群組失敗', 'error')
@@ -1099,11 +1426,13 @@ export class AddPage {
                 const selectedCard = document.getElementById('selected-group-card')
                 const nameDisplay = document.getElementById('selected-group-name-display')
                 const actionsRow = document.getElementById('selected-group-actions')
-                if (!nameDisplay) return
                 if (group) {
                     selectedGroupId = group.id
+                    selectedGroupObj = group
                     groupCleared = false // 重新選取覆蓋「已取消」狀態
-                    nameDisplay.innerHTML = `${escapeHTML(group.name)} <span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-normal ${group.settled ? 'bg-wabi-text-secondary/10 text-wabi-text-secondary' : 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'}">${group.settled ? '已結清' : '未結清'}</span>`
+                    if (nameDisplay) {
+                        nameDisplay.innerHTML = `${escapeHTML(group.name)} <span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-normal ${group.settled ? 'bg-wabi-text-secondary/10 text-wabi-text-secondary' : 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'}">${group.settled ? '已結清' : '未結清'}</span>`
+                    }
                     selectedCard?.classList.remove('hidden')
                     selectedCard?.classList.add('flex')
                     // 管理列（細節/改名/刪除）隨已選卡片顯示
@@ -1111,8 +1440,9 @@ export class AddPage {
                     actionsRow?.classList.add('flex')
                 } else {
                     selectedGroupId = null
+                    selectedGroupObj = null
                     groupCleared = true // 所有 updateGroupSelectUI(null) 呼叫者皆為明確取消
-                    nameDisplay.textContent = '未選擇'
+                    if (nameDisplay) nameDisplay.textContent = '未選擇'
                     selectedCard?.classList.add('hidden')
                     selectedCard?.classList.remove('flex')
                     actionsRow?.classList.add('hidden')
@@ -1123,9 +1453,10 @@ export class AddPage {
 
             const clearGroupConfig = () => {
                 // 清空群組設定：取消已選群組；重繪清單（若建立輸入行開著會恢復成「+ 建立新群組」觸發行）
-                updateGroupSelectUI(null) // 清 selectedGroupId + 標記 groupCleared + 更新按鈕
+                updateGroupSelectUI(null) // 清 selectedGroupId + 標記 groupCleared + 更新按鈕與標籤列
                 renderQuickList(document.getElementById('custom-group-search-input')?.value || '')
             }
+            clearGroupConfigFn = clearGroupConfig
 
             // 點「⋯」管理：細節 / 改名 / 刪除（與群組管理頁同款行為，modal 就地開啟不跳頁）
             const handleGroupMgmt = async (kind, gid) => {
@@ -1165,20 +1496,20 @@ export class AddPage {
                     const target = allCachedGroups.find(g => g.id === gid)
                     if (!target) return resolve()
                     const modal = document.createElement('div')
-                    modal.className = 'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
+                    modal.className = 'fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4'
                     modal.innerHTML = `
-                        <div class="bg-wabi-bg rounded-lg max-w-sm w-full p-6 shadow-xl">
+                        <div class="bg-wabi-bg border border-wabi-border rounded-2xl max-w-sm w-full p-6 shadow-2xl">
                             <h3 class="text-lg font-bold mb-4 text-wabi-primary">重命名群組</h3>
                             <div class="mb-5">
                                 <label class="text-sm font-medium text-wabi-text-primary mb-2 block">群組名稱</label>
                                 <input type="text" id="group-rename-input" maxlength="50" value="${escapeHTML(target.name)}"
-                                       class="w-full p-3 bg-wabi-surface border border-wabi-border rounded-lg text-wabi-text-primary focus:outline-none focus:border-wabi-primary">
+                                       class="w-full p-3 bg-wabi-surface border border-wabi-border rounded-xl text-wabi-text-primary focus:outline-none focus:border-wabi-primary">
                             </div>
                             <div class="flex space-x-3">
-                                <button type="button" id="group-rename-save-btn" class="flex-1 bg-wabi-primary hover:opacity-90 text-wabi-surface font-bold py-3 rounded-lg transition-opacity">
+                                <button type="button" id="group-rename-save-btn" class="flex-1 bg-wabi-primary hover:opacity-90 text-wabi-surface font-bold py-3 rounded-xl transition-opacity">
                                     儲存
                                 </button>
-                                <button type="button" id="group-rename-cancel-btn" class="px-6 bg-wabi-border text-wabi-text-primary py-3 rounded-lg hover:bg-wabi-border/80 transition-colors">
+                                <button type="button" id="group-rename-cancel-btn" class="px-6 bg-wabi-surface border border-wabi-border text-wabi-text-primary py-3 rounded-xl hover:bg-wabi-border/40 transition-colors">
                                     取消
                                 </button>
                             </div>
@@ -1201,7 +1532,7 @@ export class AddPage {
                             showToast('已更新群組名稱', 'success')
                             close()
                             await loadGroupList()
-                            // 若改名的就是已選群組，同步已選卡片名稱顯示
+                            // 若改名的就是已選群組，同步已選卡片與標籤列名稱顯示
                             const renamed = allCachedGroups.find(g => g.id === gid)
                             if (renamed && selectedGroupId === gid) {
                                 updateGroupSelectUI(renamed)
@@ -1222,12 +1553,9 @@ export class AddPage {
                 if (!quickList) return
 
                 const cleanQuery = query.trim().toLowerCase()
-                const filtered = cleanQuery
+                const displayItems = cleanQuery
                     ? allCachedGroups.filter(g => g.name.toLowerCase().includes(cleanQuery))
                     : allCachedGroups
-                // 搜尋：顯示全部符合；未搜尋：近期 5 筆
-                const displayItems = cleanQuery ? filtered : filtered.slice(0, 5)
-                const hasMore = !cleanQuery && filtered.length > 5
 
                 const rowHtml = g => {
                     const isSelected = selectedGroupId === g.id
@@ -1261,7 +1589,10 @@ export class AddPage {
 
                 if (displayItems.length === 0) {
                     if (cleanQuery) {
-                        quickList.innerHTML = `<div class="p-3 text-center text-wabi-text-secondary opacity-75 text-sm">無符合「${escapeHTML(cleanQuery)}」的群組</div>`
+                        quickList.innerHTML = `
+                            <div class="p-4 text-center text-wabi-text-secondary opacity-75 text-sm">無符合「${escapeHTML(cleanQuery)}」的群組</div>
+                            ${createRowHtml}
+                        `
                     } else {
                         quickList.innerHTML = `
                             <div class="p-4 text-center space-y-2">
@@ -1269,26 +1600,14 @@ export class AddPage {
                             </div>
                             ${createRowHtml}
                         `
-                        quickList.querySelector('#group-create-trigger')?.addEventListener('click', () => startCreateGroupRow())
                     }
+                    quickList.querySelector('#group-create-trigger')?.addEventListener('click', () => startCreateGroupRow())
                     return
                 }
 
-                let html = displayItems.map(rowHtml).join('')
-                // 建立行（搜尋中也顯示，方便搜完直接新建）
-                html += createRowHtml
-                if (hasMore) {
-                    html += `
-                        <button type="button" id="quick-list-more-btn" class="w-full text-center py-2.5 text-xs text-emerald-600 bg-emerald-500/5 hover:bg-emerald-500/10 transition-colors font-medium flex items-center justify-center gap-1">
-                            <i class="fa-solid fa-ellipsis"></i>
-                            <span>查看全部 ${filtered.length} 筆</span>
-                        </button>
-                    `
-                }
+                quickList.innerHTML = displayItems.map(rowHtml).join('') + createRowHtml
 
-                quickList.innerHTML = html
-
-                // 選取（已結清 → 錯誤前置 toast，不進入選取狀態）
+                // 點選即套用並關閉 Modal（再次點擊已選群組則取消關聯）
                 quickList.querySelectorAll('.group-option-item').forEach(btn => {
                     btn.addEventListener('click', () => {
                         const gid = btn.dataset.groupId
@@ -1298,8 +1617,14 @@ export class AddPage {
                             showToast('已結清的群組無法加入新紀錄', 'error')
                             return
                         }
+                        if (selectedGroupId === target.id) {
+                            updateGroupSelectUI(null)
+                            renderQuickList(document.getElementById('custom-group-search-input')?.value || '')
+                            return
+                        }
                         updateGroupSelectUI(target)
                         renderQuickList(document.getElementById('custom-group-search-input')?.value || '')
+                        setGroupPanelOpen(false)
                     })
                 })
 
@@ -1309,10 +1634,6 @@ export class AddPage {
                 // 每行「⋯」管理
                 quickList.querySelectorAll('[data-group-mgmt-open]').forEach(btn => {
                     btn.addEventListener('click', () => handleGroupMgmtMenu(btn.dataset.groupMgmtOpen))
-                })
-
-                quickList.querySelector('#quick-list-more-btn')?.addEventListener('click', () => {
-                    showGroupPickerModal()
                 })
             }
 
@@ -1364,13 +1685,12 @@ export class AddPage {
                 })
             }
 
-            // Load groups (unsettled first, sorted by newest date, top 5 display)
+            // Load all groups (unsettled first, sorted by newest date)
             const loadGroupList = async () => {
                 try {
                     allCachedGroups = await this.app.dataService.getGroups()
 
                     // 排序：優先放未結清 (settled=false)，同狀態下最新日期/時間優先
-                    // （dateTo 是日期字串、createdAt 是毫秒數字 → 統一轉字串比較，避免 localeCompare 對數字崩潰）
                     allCachedGroups.sort((a, b) => {
                         if (a.settled !== b.settled) {
                             return a.settled ? 1 : -1
@@ -1380,30 +1700,24 @@ export class AddPage {
                         return timeB.localeCompare(timeA)
                     })
 
-                    // If editing a record with groupId, set initial selection
+                    // If editing a record with groupId, pre-select without forcing modal open
                     if (isEditMode && recordToEdit?.groupId && !groupEditPrefilled) {
                         groupEditPrefilled = true
                         const existing = allCachedGroups.find(g => g.id === recordToEdit.groupId)
                         if (existing) {
-                            // 顯示既有群組：面板自動展開（收合但保留設定），
-                            // 右上角按鈕 active，並提供「取消關聯」出口
                             updateGroupSelectUI(existing)
-                            setGroupPanelOpen(true)
                         }
                     }
 
-                    renderQuickList()
+                    renderQuickList(document.getElementById('custom-group-search-input')?.value || '')
                 } catch (e) {
                     console.error('Failed to load groups:', e)
                 }
             }
 
-            // closure hook：編輯既有群組預載（由外層編輯預載段呼叫）
+            // closure hook：編輯既有群組預載（設定 active 狀態與摘要標籤，不自動彈出遮擋頁面）
             applyEditGroupPrefill = async () => {
-                await loadGroupList() // 內部已做既有群組預填（選取 + 按鈕 active）
-                if (recordToEdit?.groupId) {
-                    setGroupPanelOpen(true) // 面板自動展開（設定保留，按 X 可取消）
-                }
+                await loadGroupList()
             }
 
             // Search input listener
@@ -1411,7 +1725,7 @@ export class AddPage {
                 renderQuickList(e.target.value)
             })
 
-            // Clear button listener
+            // Clear button listener (inside selected group card)
             document.getElementById('clear-selected-group-btn')?.addEventListener('click', () => {
                 updateGroupSelectUI(null)
                 renderQuickList(document.getElementById('custom-group-search-input')?.value || '')
@@ -1424,113 +1738,6 @@ export class AddPage {
                     handleGroupMgmt(btn.dataset.groupMgmt, selectedGroupId)
                 })
             })
-
-            // Modal 細選彈窗
-            const showGroupPickerModal = () => {
-                const modal = document.createElement('div')
-                modal.id = 'group-picker-modal'
-                modal.className = 'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
-
-                const renderModalContent = (q = '') => {
-                    const cleanQ = q.trim().toLowerCase()
-                    let items = allCachedGroups
-                    if (cleanQ) {
-                        items = items.filter(g => g.name.toLowerCase().includes(cleanQ))
-                    }
-
-                    const activeItems = items.filter(g => !g.settled)
-                    const settledItems = items.filter(g => g.settled)
-
-                    const buildSection = (title, list, badgeClass, badgeText) => {
-                        if (list.length === 0) return ''
-                        return `
-                            <div class="mb-4">
-                                <h4 class="text-xs font-semibold text-wabi-text-secondary uppercase tracking-wider mb-2">${title} (${list.length})</h4>
-                                <div class="space-y-1.5">
-                                    ${list.map(g => `
-                                        <button type="button" data-gid="${g.id}" class="modal-group-item w-full text-left p-3 rounded-lg border border-wabi-border bg-wabi-surface hover:border-emerald-500 transition-colors flex items-center justify-between ${selectedGroupId === g.id ? 'ring-2 ring-emerald-500/50 bg-emerald-500/5' : ''}">
-                                            <div class="flex items-center gap-3 min-w-0">
-                                                <div class="size-8 rounded-lg flex items-center justify-center bg-emerald-500/10 text-emerald-600 shrink-0">
-                                                    <i class="fa-solid fa-layer-group"></i>
-                                                </div>
-                                                <div class="min-w-0">
-                                                    <div class="font-medium text-sm text-wabi-text-primary truncate">${escapeHTML(g.name)}</div>
-                                                    <div class="text-xs text-wabi-text-secondary">${g.recordCount} 筆交易紀錄</div>
-                                                </div>
-                                            </div>
-                                            <div class="text-right shrink-0">
-                                                <div class="text-xs font-mono font-semibold ${g.netAmount > 0 ? 'text-wabi-income' : g.netAmount < 0 ? 'text-wabi-expense' : 'text-wabi-text-secondary'}">${g.netAmount > 0 ? '+' : g.netAmount < 0 ? '-' : ''}${formatCurrency(Math.abs(g.netAmount))}</div>
-                                                <span class="inline-block text-[10px] px-1.5 py-0.5 rounded ${badgeClass}">${badgeText}</span>
-                                            </div>
-                                        </button>
-                                    `).join('')}
-                                </div>
-                            </div>
-                        `
-                    }
-
-                    const activeHtml = buildSection('進行中群組', activeItems, 'bg-emerald-500/10 text-emerald-600', '進行中')
-                    const settledHtml = buildSection('已結清群組', settledItems, 'bg-wabi-text-secondary/10 text-wabi-text-secondary', '已結清')
-
-                    const container = modal.querySelector('#modal-group-list-container')
-                    if (container) {
-                        container.innerHTML = (activeHtml || settledHtml) ? (activeHtml + settledHtml) : '<div class="py-8 text-center text-wabi-text-secondary text-sm">無符合的群組</div>'
-                        container.querySelectorAll('.modal-group-item').forEach(btn => {
-                            btn.addEventListener('click', () => {
-                                const gid = btn.dataset.gid
-                                const target = allCachedGroups.find(g => g.id === gid)
-                                if (!target) {
-                                    modal.remove()
-                                    return
-                                }
-                                if (target.settled) {
-                                    // 錯誤前置：不進入選取狀態，modal 保留方便改選
-                                    showToast('已結清的群組無法加入新紀錄', 'error')
-                                    return
-                                }
-                                updateGroupSelectUI(target)
-                                renderQuickList()
-                                modal.remove()
-                            })
-                        })
-                    }
-                }
-
-                modal.innerHTML = `
-                    <div class="bg-wabi-bg rounded-xl max-w-md w-full p-5 max-h-[85vh] flex flex-col shadow-xl">
-                        <div class="flex items-center justify-between mb-3 pb-2 border-b border-wabi-border">
-                            <h3 class="text-base font-bold text-wabi-primary flex items-center gap-2">
-                                <i class="fa-solid fa-layer-group text-emerald-500"></i>細選群組
-                            </h3>
-                            <button id="close-modal-btn" class="text-wabi-text-secondary hover:text-wabi-text-primary p-1">
-                                <i class="fa-solid fa-times text-base"></i>
-                            </button>
-                        </div>
-                        <div class="mb-3">
-                            <div class="flex items-center gap-2 bg-wabi-surface border border-wabi-border rounded-lg p-2.5">
-                                <i class="fa-solid fa-magnifying-glass text-wabi-text-secondary text-xs"></i>
-                                <input type="text" id="modal-group-search-input" placeholder="搜尋全量群組名稱..." class="w-full text-xs bg-transparent text-wabi-text-primary focus:outline-none" autocomplete="off" />
-                            </div>
-                        </div>
-                        <div id="modal-group-list-container" class="flex-1 overflow-y-auto pr-1">
-                            <!-- 進行中與已結清列表 -->
-                        </div>
-                    </div>
-                `
-
-                document.body.appendChild(modal)
-                renderModalContent()
-
-                modal.querySelector('#close-modal-btn')?.addEventListener('click', () => modal.remove())
-                modal.addEventListener('click', e => {
-                    if (e.target === modal) modal.remove()
-                })
-                modal.querySelector('#modal-group-search-input')?.addEventListener('input', e => {
-                    renderModalContent(e.target.value)
-                })
-            }
-
-            // 註：原搜尋欄「清單」小按鈕已移除；全量細選改由清單底部「查看全部 N 筆」進入
         }
         let calcPrev = null // 運算前值
         let calcOp = null // 當前運算子
@@ -2235,9 +2442,16 @@ export class AddPage {
                                 : 0
 
                         // Store debt info for later use
+                        debtContactsCache = contacts
                         debtContactId = debt.contactId
                         debtType = debt.type
-                        updateDebtBtn() // 已有關聯欠款 → 右上角按鈕維持 active
+                        existingDebtMeta = {
+                            debt,
+                            contactName,
+                            remainingAmount,
+                            originalAmount,
+                        }
+                        updateDebtBtn() // 已有關聯欠款 → 右上角按鈕維持 active 並顯示摘要標籤
 
                         // Build contact options for edit
                         const contactOptions = contacts
@@ -2247,88 +2461,107 @@ export class AddPage {
                             )
                             .join('')
 
-                        // Show debt info panel
+                        // 關聯欠款改為 Modal，點擊右上角欠款按鈕或摘要標籤開啟
                         const debtInfoPanel = document.createElement('div')
                         debtInfoPanel.id = 'debt-info-panel'
                         debtInfoPanel.className =
-                            'bg-wabi-primary/5 rounded-lg p-4 mb-4 border border-wabi-primary/25'
+                            'hidden fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-end sm:items-center justify-center p-0 sm:p-4'
+                        debtInfoPanel.setAttribute('role', 'dialog')
+                        debtInfoPanel.setAttribute('aria-modal', 'true')
                         debtInfoPanel.innerHTML = `
-                            <div class="flex items-center justify-between mb-3">
-                                <span class="font-medium text-wabi-primary">
-                                    <i class="fa-solid fa-handshake mr-2"></i>關聯欠款
-                                </span>
-                                <div class="flex items-center gap-2">
-                                    <button id="view-associated-debt-btn" class="text-xs text-wabi-primary hover:underline flex items-center gap-1 font-medium bg-transparent border-0 cursor-pointer">
-                                        <i class="fa-solid fa-eye"></i>查看欠款
+                            <div class="bg-wabi-bg border border-wabi-border rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+                                <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-wabi-border/60 shrink-0">
+                                    <span class="font-bold text-base text-wabi-primary flex items-center gap-2">
+                                        <span class="size-7 rounded-lg bg-orange-500/15 text-orange-600 flex items-center justify-center text-sm"><i class="fa-solid fa-handshake"></i></span>
+                                        <span>關聯欠款</span>
+                                    </span>
+                                    <div class="flex items-center gap-2">
+                                        <button type="button" id="view-associated-debt-btn" class="text-xs text-wabi-primary hover:underline flex items-center gap-1 font-medium bg-transparent border-0 cursor-pointer">
+                                            <i class="fa-solid fa-eye"></i>查看欠款
+                                        </button>
+                                        ${debt.settled ? '<span class="text-xs bg-wabi-income/20 text-wabi-income px-2 py-0.5 rounded-full">已還清</span>' : ''}
+                                        <button type="button" id="close-debt-info-panel" class="size-8 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-surface transition-colors" aria-label="關閉關聯欠款視窗">
+                                            <i class="fa-solid fa-xmark text-lg"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                                    ${
+                                        !debt.settled
+                                            ? `
+                                        <!-- Editable debt info -->
+                                        <div class="space-y-3">
+                                            <div class="flex gap-2">
+                                                <button type="button" id="debt-type-receivable-edit" class="flex-1 py-2 text-xs font-medium rounded-xl border transition-colors ${isReceivable ? 'bg-wabi-income text-white border-wabi-income' : 'border-wabi-border text-wabi-text-secondary bg-wabi-surface'}">
+                                                    別人欠我
+                                                </button>
+                                                <button type="button" id="debt-type-payable-edit" class="flex-1 py-2 text-xs font-medium rounded-xl border transition-colors ${!isReceivable ? 'bg-wabi-expense text-white border-wabi-expense' : 'border-wabi-border text-wabi-text-secondary bg-wabi-surface'}">
+                                                    我欠別人
+                                                </button>
+                                            </div>
+                                            <select id="debt-contact-edit" class="w-full p-2.5 border border-wabi-border rounded-xl text-sm bg-wabi-surface text-wabi-text-primary">
+                                                ${contactOptions}
+                                            </select>
+                                        </div>
+                                        <!-- Progress bar -->
+                                        <div>
+                                            <div class="flex justify-between text-xs text-wabi-text-secondary mb-1.5">
+                                                <span>剩餘：${formatCurrency(remainingAmount)}</span>
+                                                <span>${paidPercent}% 已還</span>
+                                            </div>
+                                            <div class="w-full bg-wabi-border rounded-full h-2">
+                                                <div class="bg-wabi-income h-2 rounded-full" style="width: ${paidPercent}%"></div>
+                                            </div>
+                                        </div>
+                                        <!-- Action buttons -->
+                                        <div class="flex gap-2.5 pt-1">
+                                            <button type="button" id="partial-pay-btn" class="flex-1 py-2.5 text-sm font-medium text-wabi-surface bg-wabi-primary rounded-xl">
+                                                <i class="fa-solid fa-coins mr-1"></i>還款
+                                            </button>
+                                            <button type="button" id="remove-debt-link-btn" class="py-2.5 px-4 text-sm font-medium text-wabi-expense border border-wabi-expense/40 rounded-xl bg-wabi-surface hover:bg-wabi-expense/10 transition-colors" title="取消欠款關聯">
+                                                <i class="fa-solid fa-unlink mr-1"></i>取消關聯
+                                            </button>
+                                        </div>
+                                    `
+                                            : `
+                                        <div class="text-sm text-wabi-text-secondary space-y-1.5">
+                                            <p><strong class="text-wabi-text-primary">聯絡人：</strong>${escapeHTML(contactName)}</p>
+                                            <p><strong class="text-wabi-text-primary">類型：</strong>${isReceivable ? '別人欠我' : '我欠別人'}</p>
+                                            <p><strong class="text-wabi-text-primary">原始金額：</strong>${formatCurrency(originalAmount)}</p>
+                                        </div>
+                                    `
+                                    }
+                                </div>
+                                <div class="px-5 py-3.5 border-t border-wabi-border/60 bg-wabi-bg shrink-0">
+                                    <button type="button" id="done-debt-info-panel" class="w-full py-2.5 bg-wabi-surface border border-wabi-border text-wabi-text-primary font-medium text-sm rounded-xl hover:bg-wabi-border/40 transition-colors">
+                                        完成
                                     </button>
-                                    ${debt.settled ? '<span class="text-xs bg-wabi-income/20 text-wabi-income px-2 py-1 rounded">已還清</span>' : ''}
                                 </div>
                             </div>
-                            ${
-                                !debt.settled
-                                    ? `
-                                <!-- Editable debt info -->
-                                <div class="space-y-2 mb-3">
-                                    <div class="flex gap-2">
-                                        <button id="debt-type-receivable-edit" class="flex-1 py-1.5 text-xs font-medium rounded-lg border ${isReceivable ? 'bg-wabi-income text-white border-wabi-income' : 'border-wabi-border text-wabi-text-secondary'}">
-                                            別人欠我
-                                        </button>
-                                        <button id="debt-type-payable-edit" class="flex-1 py-1.5 text-xs font-medium rounded-lg border ${!isReceivable ? 'bg-wabi-expense text-white border-wabi-expense' : 'border-wabi-border text-wabi-text-secondary'}">
-                                            我欠別人
-                                        </button>
-                                    </div>
-                                    <select id="debt-contact-edit" class="w-full p-2 border border-wabi-border rounded-lg text-sm bg-wabi-surface text-wabi-text-primary">
-                                        ${contactOptions}
-                                    </select>
-                                </div>
-                                <!-- Progress bar -->
-                                <div class="mb-3">
-                                    <div class="flex justify-between text-xs text-wabi-text-secondary mb-1">
-                                        <span>剩餘：${formatCurrency(remainingAmount)}</span>
-                                        <span>${paidPercent}% 已還</span>
-                                    </div>
-                                    <div class="w-full bg-wabi-border rounded-full h-2">
-                                        <div class="bg-wabi-income h-2 rounded-full" style="width: ${paidPercent}%"></div>
-                                    </div>
-                                </div>
-                                <!-- Action buttons -->
-                                <div class="flex gap-2">
-                                    <button id="partial-pay-btn" class="flex-1 py-2 text-sm font-medium text-wabi-surface bg-wabi-primary rounded-lg">
-                                        <i class="fa-solid fa-coins mr-1"></i>還款
-                                    </button>
-                                    <button id="remove-debt-link-btn" class="py-2 px-3 text-sm font-medium text-wabi-expense border border-wabi-expense/40 rounded-lg bg-wabi-surface">
-                                        <i class="fa-solid fa-unlink"></i>
-                                    </button>
-                                </div>
-                            `
-                                    : `
-                                <div class="text-sm text-wabi-text-secondary">
-                                    <p><strong class="text-wabi-text-primary">聯絡人：</strong>${escapeHTML(contactName)}</p>
-                                    <p><strong class="text-wabi-text-primary">類型：</strong>${isReceivable ? '別人欠我' : '我欠別人'}</p>
-                                    <p><strong class="text-wabi-text-primary">原始金額：</strong>${formatCurrency(originalAmount)}</p>
-                                </div>
-                            `
-                            }
                         `
 
-                        // Insert after header
-                        const header = this.app.appContainer.querySelector(
-                            '.page .flex.items-center.pb-2'
-                        )
-                        if (header && header.nextElementSibling) {
-                            header.parentNode.insertBefore(
-                                debtInfoPanel,
-                                header.nextElementSibling
-                            )
+                        // Append modal into #add-page-wrapper
+                        const wrapper = document.getElementById('add-page-wrapper')
+                        if (wrapper) {
+                            wrapper.appendChild(debtInfoPanel)
                         }
 
-                        // Hide the toggle debt button since this record already has a debt
-                        if (toggleDebtBtn) {
-                            toggleDebtBtn.classList.add('hidden')
-                        }
                         if (debtPanel) {
                             debtPanel.classList.add('hidden')
                         }
+
+                        const closeDebtInfoPanel = () => {
+                            debtInfoPanel.classList.add('hidden')
+                        }
+                        debtInfoPanel
+                            .querySelector('#close-debt-info-panel')
+                            ?.addEventListener('click', closeDebtInfoPanel)
+                        debtInfoPanel
+                            .querySelector('#done-debt-info-panel')
+                            ?.addEventListener('click', closeDebtInfoPanel)
+                        debtInfoPanel.addEventListener('click', e => {
+                            if (e.target === debtInfoPanel) closeDebtInfoPanel()
+                        })
 
                         // Bind view associated debt button
                         document.getElementById('view-associated-debt-btn')?.addEventListener('click', (e) => {
@@ -2360,7 +2593,7 @@ export class AddPage {
                         document
                             .getElementById('debt-contact-edit')
                             ?.addEventListener('change', async e => {
-                                const newContactId = parseInt(e.target.value)
+                                const newContactId = parseInt(e.target.value, 10)
                                 if (newContactId) {
                                     await this.app.dataService.updateDebt(
                                         debt.id,
@@ -2368,6 +2601,14 @@ export class AddPage {
                                             contactId: newContactId,
                                         }
                                     )
+                                    const updatedContact = contacts.find(
+                                        c => c.id === newContactId
+                                    )
+                                    if (updatedContact && existingDebtMeta) {
+                                        existingDebtMeta.contactName =
+                                            updatedContact.name
+                                        renderActiveTagsBar()
+                                    }
                                     showToast('欠款人已更新')
                                 }
                             })
@@ -2576,6 +2817,20 @@ export class AddPage {
             )
                 return
             if (e.ctrlKey || e.altKey || e.metaKey) return
+
+            // 欠款或群組 Modal 開啟時攔截鍵盤，Escape 直接關閉 Modal（保留設定）
+            const debtInfoEl = document.getElementById('debt-info-panel')
+            const debtInfoOpen =
+                debtInfoEl && !debtInfoEl.classList.contains('hidden')
+            if (debtPanelOpen || groupPanelOpen || debtInfoOpen) {
+                if (e.key === 'Escape') {
+                    e.preventDefault()
+                    if (debtPanelOpen) setDebtPanelOpen(false)
+                    if (groupPanelOpen) setGroupPanelOpen(false)
+                    if (debtInfoOpen) debtInfoEl.classList.add('hidden')
+                }
+                return
+            }
 
             const keyMap = {
                 0: '0',
@@ -3332,7 +3587,7 @@ export class AddPage {
 
         const modal = document.createElement('div');
         modal.id = 'payment-modal';
-        modal.className = 'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4';
+        modal.className = 'fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4';
 
         modal.innerHTML = `
             <div class="bg-wabi-bg rounded-lg max-w-sm w-full p-6">
@@ -3442,5 +3697,8 @@ export class AddPage {
             document.removeEventListener('keydown', this._keypadListener)
             this._keypadListener = null
         }
+        document.getElementById('group-mgmt-menu')?.remove()
+        document.getElementById('quick-add-contact-modal')?.remove()
+        document.getElementById('payment-modal')?.remove()
     }
 }

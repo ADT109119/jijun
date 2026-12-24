@@ -98,6 +98,7 @@ docker build -f server/Dockerfile \
 | `SELF_HOST_ADMIN_TOKEN` | 自架模式 ✅ | — | 自架同步啟用開關 + bootstrap admin PIN。**必須 ≥16 字元，強烈建議隨機 64 hex（`openssl rand -hex 32`）**——它就是 `admin` 帳號的登入 PIN，過短會被暴力破解（server 啟動時少於 16 字元會印警告）。**首次啟動建立 admin 帳號（PIN 即此值）** |
 | `DISABLE_GOOGLE_OAUTH` | 純自架 ✅ | `0` | `1` = 停用 Google OAuth 路由（不需 Google 憑證即可啟動） |
 | `SELF_HOST_ALLOW_REGISTER` | ❌ | `0` | 公開註冊開關。`1` = 允許任何人註冊。admin 登入後可在 web 設定頁 runtime 切換（會覆寫此 env） |
+| `SELF_HOST_DISABLE_WEB_ADMIN` | ❌ | `0` | 關閉網頁帳號管理與註冊。`1` = 停用所有 `/api/selfhost/admin/*` 與 `/api/selfhost/register` HTTP 端點，前端亦隱藏註冊與管理員面板，僅允許在伺服器透過 `admin-cli.js` 管理帳號（建議對外公開部署時開啟以降低風險） |
 | `GOOGLE_CLIENT_ID` | 僅 OAuth 模式 | — | Google OAuth 2.0 Client ID |
 | `GOOGLE_CLIENT_SECRET` | 僅 OAuth 模式 | — | Google OAuth 2.0 Client Secret |
 | `PORT` | ❌ | `8080` | 監聽埠號 |
@@ -307,7 +308,7 @@ ALLOWED_ORIGINS=https://jijun.yourdomain.com
 | `GET` | `/api/selfhost/backups` | 備份列表 |
 | `GET` | `/api/selfhost/backups/:id` | 取備份內容 |
 | `DELETE` | `/api/selfhost/backups/:id` | 刪備份 |
-| `GET` | `/api/health` | 健康檢查（含 `selfHosted`、`registerEnabled` 欄位） |
+| `GET` | `/api/health` | 健康檢查（含 `selfHosted`、`registerEnabled`、`webAdminEnabled` 欄位） |
 
 ### Admin（帳號管理，需 admin token）
 
@@ -411,7 +412,7 @@ docker compose exec sync-server node src/admin-cli.js set-register --disable
 
 1. **HTTPS**：生產環境務必用 HTTPS（PIN 與 token 走明文 HTTP 會被截獲）
 2. **強 token**：`SELF_HOST_ADMIN_TOKEN` 用 `openssl rand -hex 32` 產生
-3. **公開註冊預設已關閉**：需要時才開（`SELF_HOST_ALLOW_REGISTER=1` 或 admin runtime 切換）；對外時建議搭配 reverse proxy；API 本地已內建 IP、IP+帳號、帳號延遲槽位與共用帳本防探測限速
+3. **公開註冊預設已關閉，且可鎖定僅限 CLI 管理帳號**：需要時才開公開註冊（`SELF_HOST_ALLOW_REGISTER=1` 或 admin runtime 切換）；若伺服器對外暴露，**強烈建議設定 `SELF_HOST_DISABLE_WEB_ADMIN=1`**，徹底關閉網頁註冊與管理員 HTTP API，所有新增帳號、重置 PIN、刪除帳號僅能透過伺服器本機 CLI (`admin-cli.js`) 操作；並搭配 reverse proxy 與內建限速防護
 4. **定期備份 DB 檔**（見上方「資料持久化」）
 5. 更新程序：`docker compose up -d --build`（重新 build 前端 + server）；DB schema 升級時 server 會自動 `CREATE TABLE IF NOT EXISTS`（目前無破壞性 migration）
 6. **ACCESS_CODE 是 UX 門檻非安全機制**：驗證碼在 bundle 內，擋不住懂技術的人。真正的外部存取防護用 reverse proxy（IP 白名單 / Basic Auth / VPN）

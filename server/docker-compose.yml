@@ -53,6 +53,8 @@ services:
             - SELF_HOST_DB_PATH=/app/data/selfhost.db
             # 公開註冊開關：1 = 允許任何人註冊（預設 0 關閉；admin 可 runtime 切換）
             - SELF_HOST_ALLOW_REGISTER=${SELF_HOST_ALLOW_REGISTER:-0}
+            # 關閉網頁帳號管理與註冊（1 = 僅允許伺服器 CLI 管理帳號，降低對外暴露風險；預設 0）
+            - SELF_HOST_DISABLE_WEB_ADMIN=${SELF_HOST_DISABLE_WEB_ADMIN:-0}
             # 前端靜態目錄（image 已 build 進 /app/static；要手動掛 dist 可改回 volume）
             - SELF_HOST_STATIC_DIR=/app/static
             # 每個使用者的備份保留筆數

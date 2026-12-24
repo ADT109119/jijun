@@ -1433,3 +1433,64 @@ describe('SyncSettingsPage - 備份通道歸屬與還原時間容錯回歸', () 
         expect(document.body.innerHTML).toContain('未知時間')
     })
 })
+
+describe('SyncSettingsPage - 僅限 CLI 帳號管理模式（webAdminEnabled=false）', () => {
+    it('未登入時 webAdminEnabled=false 隱藏註冊新帳號按鈕並顯示 CLI 提示', () => {
+        const page = new SyncSettingsPage({ syncService: {} })
+        const html = page.renderSelfHostPanel({
+            isSelfHostMode: false,
+            selfHostUsername: null,
+            selfHostIsAdmin: false,
+            adminUsers: [],
+            registerEnabled: false,
+            webAdminEnabled: false,
+            authMethod: 'pin',
+            hasGoogle: false,
+            serverUrl: SELF_HOST_URL,
+        })
+        expect(html).toContain('id="sync-selfhost-login-btn"')
+        expect(html).not.toContain('id="sync-selfhost-register-btn"')
+        expect(html).toContain('僅允許管理員透過伺服器 CLI 建立與管理帳號')
+    })
+
+    it('已登入時 webAdminEnabled=false 不顯示網頁管理員面板並顯示 CLI 提示', () => {
+        const page = new SyncSettingsPage({ syncService: {} })
+        const html = page.renderSelfHostPanel({
+            isSelfHostMode: true,
+            selfHostUsername: 'admin',
+            selfHostIsAdmin: true,
+            adminUsers: [{ username: 'admin', isAdmin: true }],
+            registerEnabled: false,
+            webAdminEnabled: false,
+            authMethod: 'pin',
+            hasGoogle: false,
+            serverUrl: SELF_HOST_URL,
+        })
+        expect(html).not.toContain('id="selfhost-register-toggle-btn"')
+        expect(html).not.toContain('id="selfhost-admin-create-btn"')
+        expect(html).toContain('僅允許透過伺服器 CLI 管理帳號')
+    })
+
+    it('render() 偵測 /api/health webAdminEnabled=false 時自動隱藏註冊按鈕', async () => {
+        const ctx = makeCtx({ signedInGoogle: false, serverUrl: SELF_HOST_URL })
+        vi.mocked(fetch).mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({ registerEnabled: false, webAdminEnabled: false }),
+        })
+        ctx.page.activeMode = 'selfhost'
+        const dom = await ctx.render()
+        expect(dom.querySelector('#sync-selfhost-login-btn')).not.toBeNull()
+        expect(dom.querySelector('#sync-selfhost-register-btn')).toBeNull()
+        expect(dom.innerHTML).toContain('僅允許管理員透過伺服器 CLI 建立與管理帳號')
+    })
+
+    it('render() 自架已登入且 adminListUsers 回傳 WEB_ADMIN_DISABLED 時顯示 CLI 鎖定提示', async () => {
+        const ctx = makeCtx({ selfHost: true })
+        const err = new Error('Web admin disabled')
+        err.code = 'WEB_ADMIN_DISABLED'
+        ctx.syncService.adminListUsers.mockRejectedValueOnce(err)
+        const dom = await ctx.render()
+        expect(dom.querySelector('#selfhost-admin-create-btn')).toBeNull()
+        expect(dom.innerHTML).toContain('僅允許透過伺服器 CLI 管理帳號')
+    })
+})

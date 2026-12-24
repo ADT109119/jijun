@@ -260,12 +260,15 @@ async function handleTokenRefresh(request, env, corsHeaders) {
  * 健康檢查端點
  */
 function handleHealth(corsHeaders, ctx) {
+    const webAdminDisabled = !!ctx?.env?.SELF_HOST_DISABLE_WEB_ADMIN
     return jsonResponse(
         {
             status: 'ok',
             service: 'easy-accounting-sync',
             selfHosted: !!ctx,
-            registerEnabled: !!ctx?.env?.SELF_HOST_ALLOW_REGISTER,
+            registerEnabled:
+                !!ctx?.env?.SELF_HOST_ALLOW_REGISTER && !webAdminDisabled,
+            webAdminEnabled: !!ctx && !webAdminDisabled,
             timestamp: new Date().toISOString(),
         },
         200,

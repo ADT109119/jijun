@@ -1069,7 +1069,9 @@ export class SyncService {
         })
         if (!res.ok) {
             const data = await res.json().catch(() => ({}))
-            throw new Error(data.error || `建立帳號失敗 (${res.status})`)
+            const err = new Error(data.error || `建立帳號失敗 (${res.status})`)
+            if (data.code) err.code = data.code
+            throw err
         }
         return res.json()
     }
@@ -1077,10 +1079,21 @@ export class SyncService {
     /** @returns {Promise<{users, registerEnabled}>} */
     async adminListUsers() {
         const res = await this._selfHostFetch('/admin/users')
-        if (res.status === 403) throw new Error('需要管理員權限')
+        if (res.status === 403) {
+            const data = await res.json().catch(() => ({}))
+            const err = new Error(
+                data.code === 'WEB_ADMIN_DISABLED'
+                    ? data.error || '網頁帳號管理已停用（僅允許 CLI）'
+                    : '需要管理員權限'
+            )
+            if (data.code) err.code = data.code
+            throw err
+        }
         if (!res.ok) {
             const data = await res.json().catch(() => ({}))
-            throw new Error(data.error || `帳號列表失敗 (${res.status})`)
+            const err = new Error(data.error || `帳號列表失敗 (${res.status})`)
+            if (data.code) err.code = data.code
+            throw err
         }
         return res.json()
     }
@@ -1096,7 +1109,9 @@ export class SyncService {
         )
         if (!res.ok) {
             const data = await res.json().catch(() => ({}))
-            throw new Error(data.error || `重置 PIN 失敗 (${res.status})`)
+            const err = new Error(data.error || `重置 PIN 失敗 (${res.status})`)
+            if (data.code) err.code = data.code
+            throw err
         }
         return res.json()
     }
@@ -1109,7 +1124,9 @@ export class SyncService {
         )
         if (!res.ok) {
             const data = await res.json().catch(() => ({}))
-            throw new Error(data.error || `刪除帳號失敗 (${res.status})`)
+            const err = new Error(data.error || `刪除帳號失敗 (${res.status})`)
+            if (data.code) err.code = data.code
+            throw err
         }
         return res.json()
     }
@@ -1122,7 +1139,9 @@ export class SyncService {
         })
         if (!res.ok) {
             const data = await res.json().catch(() => ({}))
-            throw new Error(data.error || `註冊開關失敗 (${res.status})`)
+            const err = new Error(data.error || `註冊開關失敗 (${res.status})`)
+            if (data.code) err.code = data.code
+            throw err
         }
         return res.json()
     }
