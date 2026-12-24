@@ -462,10 +462,10 @@ export class BudgetManager {
                 : ''
 
             const widgetHtml = `
-        <div class="bg-wabi-surface p-4 rounded-lg shadow-sm border border-wabi-border mb-6">
+        <div class="wabi-card p-5 mb-5">
           <div class="flex items-center justify-between mb-3">
-            <h3 class="text-lg font-semibold text-wabi-primary">預算</h3>
-            <button id="edit-budget-btn" class="text-wabi-accent hover:underline text-sm">
+            <h3 class="text-base font-bold text-wabi-primary">預算</h3>
+            <button id="edit-budget-btn" class="text-xs font-medium text-wabi-primary bg-wabi-primary/10 hover:bg-wabi-primary/15 px-3 py-1 rounded-full transition-colors whitespace-nowrap shrink-0">
               ${status.budget > 0 ? '編輯' : '設定'}
             </button>
           </div>
@@ -529,10 +529,12 @@ export class BudgetManager {
             }
           `
                   : `
-            <div class="text-center py-8">
-              <div class="text-4xl mb-3">💰</div>
-              <p class="text-wabi-text-secondary mb-4">設定每月預算來追蹤支出</p>
-              <button id="set-budget-btn" class="bg-wabi-accent hover:bg-wabi-accent/90 text-wabi-primary font-bold px-6 py-2 rounded-lg transition-colors">
+            <div class="text-center py-4">
+              <div class="size-11 rounded-2xl bg-wabi-accent/15 text-wabi-accent flex items-center justify-center mx-auto mb-2.5">
+                <i class="fa-solid fa-piggy-bank text-lg"></i>
+              </div>
+              <p class="text-sm text-wabi-text-secondary mb-3.5">設定每月預算來追蹤支出</p>
+              <button id="set-budget-btn" class="bg-wabi-accent hover:bg-wabi-accent/90 text-wabi-primary font-bold text-sm px-5 py-2 rounded-full shadow-sm active:scale-[0.98] transition-all">
                 設定預算
               </button>
             </div>

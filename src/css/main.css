@@ -13,7 +13,7 @@
 html {
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
-    overscroll-behavior-y: none;
+    overscroll-behavior-x: none;
     overflow-x: clip;
 }
 
@@ -23,7 +23,7 @@ body {
     padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); /* Space for bottom navigation + safe area */
     background-color: #f7f7f4; /* wabi-bg */
     overflow-x: clip;
-    overscroll-behavior-y: none;
+    overscroll-behavior-x: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
