@@ -66,29 +66,36 @@ function safeDecodeURIComponent(val) {
 }
 
 const activeAccountVerifications = new Map()
+let activeGlobalScryptCount = 0
+const MAX_CONCURRENT_SCRYPT = 8
 
+/**
+ * 帳號級防護＋全域 scrypt 併發上限：
+ * 1. 先「同步」保留該帳號槽位（在任何 await 之前），徹底杜絕 N 個併發請求同時穿透延遲視窗與 scrypt OOM DoS；
+ * 2. 若該帳號正處於全域高失敗狀態，合法使用者仍可於單槽節流延遲後驗證正確 PIN（防分散式 IP 鎖死正常帳號 Anti-DoS）；
+ * 3. 全域同時執行中的 scrypt 上限為 MAX_CONCURRENT_SCRYPT，避免容器記憶體耗盡。
+ */
 async function acquireAccountSlot(username) {
+    if (activeGlobalScryptCount >= MAX_CONCURRENT_SCRYPT) {
+        return false
+    }
+    if ((activeAccountVerifications.get(username) || 0) >= 1) {
+        return false
+    }
+    // 同步佔位（絕不在 await 後才遞增）
+    activeGlobalScryptCount++
+    activeAccountVerifications.set(username, 1)
+
     const lockInfo = accountLoginLimiter.check(username)
     if (lockInfo) {
-        let attempts = 0
-        while ((activeAccountVerifications.get(username) || 0) >= 1) {
-            attempts++
-            if (attempts > 10) {
-                return false
-            }
-            await new Promise(r => setTimeout(r, 200))
-        }
         const delayMs = Math.min(3000, 1000 + (lockInfo.retryAfterSec || 1) * 50)
         await new Promise(r => setTimeout(r, delayMs))
     }
-    activeAccountVerifications.set(
-        username,
-        (activeAccountVerifications.get(username) || 0) + 1
-    )
     return true
 }
 
 function releaseAccountSlot(username) {
+    activeGlobalScryptCount = Math.max(0, activeGlobalScryptCount - 1)
     const current = activeAccountVerifications.get(username) || 1
     if (current <= 1) {
         activeAccountVerifications.delete(username)
@@ -97,7 +104,7 @@ function releaseAccountSlot(username) {
     }
 }
 
-const MAX_BACKUP_BODY_BYTES = 50 * 1024 * 1024 // 50 MB
+const MAX_BACKUP_BODY_BYTES = 50 * 1024 * 1024 + 65536 // 50 MB + JSON 信封餘量
 
 function isValidUsername(username) {
     return typeof username === 'string' && USERNAME_RE.test(username)
@@ -260,7 +267,7 @@ export async function handleRegister(request, ctx, corsHeaders) {
     }
     if (!isValidPin(pin)) {
         return jsonResponse(
-            { error: 'Invalid PIN (4-64 chars)' },
+            { error: 'Invalid PIN (4-128 chars)' },
             400,
             corsHeaders
         )
@@ -300,7 +307,7 @@ export async function handleRegister(request, ctx, corsHeaders) {
         accountLoginLimiter.recordFailure(username)
         ipLoginLimiter.recordFailure(ip)
 
-        // 帳號級防護：並行控制與延遲排隊
+        // 帳號級＋全域 scrypt 併發上限防護（同步佔位防 OOM，保留合法使用者 Anti-DoS 通道）
         const slotAcquired = await acquireAccountSlot(username)
         if (!slotAcquired) {
             return jsonResponse(
@@ -327,9 +334,8 @@ export async function handleRegister(request, ctx, corsHeaders) {
         loginLimiter.recordSuccess(rlKey)
         accountLoginLimiter.recordSuccess(username)
         ipLoginLimiter.cancelPreRecordedFailure(ip)
-        const { token } = await ctx.store.createToken(existing.id)
 
-        // 登入分支也處理傳入的 deviceId（支援換新 deviceId 重試或新裝置登入）
+        // 先檢查並註冊 deviceId，避免裝置衝突 (409) 後遺留未回收的孤兒 Token
         if (deviceId && isValidDeviceId(deviceId)) {
             try {
                 await ctx.store.registerDevice(deviceId, existing.id, existing.username)
@@ -341,9 +347,17 @@ export async function handleRegister(request, ctx, corsHeaders) {
                         corsHeaders
                     )
                 }
+                if (err.code === 'TOO_MANY_DEVICES') {
+                    return jsonResponse(
+                        { error: 'Too many devices registered for this account' },
+                        400,
+                        corsHeaders
+                    )
+                }
                 throw err
             }
         }
+        const { token } = await ctx.store.createToken(existing.id)
 
         return jsonResponse(
             { token, username, alreadyRegistered: true, deviceId: deviceId || null },
@@ -421,7 +435,7 @@ export async function handleLogin(request, ctx, corsHeaders) {
     accountLoginLimiter.recordFailure(username)
     ipLoginLimiter.recordFailure(ip)
 
-    // 帳號級防護：並行控制與延遲排隊
+    // 帳號級＋全域 scrypt 併發上限防護（同步佔位防 OOM，保留合法使用者 Anti-DoS 通道）
     const slotAcquired = await acquireAccountSlot(username)
     if (!slotAcquired) {
         return jsonResponse(
@@ -601,7 +615,25 @@ export async function handlePush(request, ctx, corsHeaders) {
         )
     }
     if (!device) {
-        await ctx.store.registerDevice(body.deviceId, user.id, user.username)
+        try {
+            await ctx.store.registerDevice(body.deviceId, user.id, user.username)
+        } catch (err) {
+            if (err.code === 'DEVICE_CONFLICT') {
+                return jsonResponse(
+                    { error: 'Device belongs to another account' },
+                    409,
+                    corsHeaders
+                )
+            }
+            if (err.code === 'TOO_MANY_DEVICES') {
+                return jsonResponse(
+                    { error: 'Too many devices registered for this account' },
+                    400,
+                    corsHeaders
+                )
+            }
+            throw err
+        }
     }
 
     // 排序後批次 append（appendDeviceLogChanges 內部會去重並以單一交易寫入）
@@ -669,7 +701,7 @@ export async function handlePull(request, ctx, corsHeaders) {
         result.push({
             deviceId: d.device_id,
             changes,
-            modifiedAt: log.modified_at,
+            modifiedAt: log.modifiedAt,
         })
     }
     return jsonResponse({ devices: result }, 200, corsHeaders)
@@ -689,7 +721,9 @@ export async function handleBackupPut(request, ctx, corsHeaders) {
     if (!user) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
     }
-    const body = await readJsonBody(request, MAX_BACKUP_BODY_BYTES)
+    const maxBackupBodyBytes =
+        ctx.env?.MAX_BACKUP_BODY_BYTES || MAX_BACKUP_BODY_BYTES
+    const body = await readJsonBody(request, maxBackupBodyBytes)
     if (!body) {
         return jsonResponse(
             { error: 'Invalid JSON body (or too large)' },
@@ -915,7 +949,7 @@ export async function handleAdminCreateUser(request, ctx, corsHeaders) {
         )
     }
     if (!isValidPin(pin)) {
-        return jsonResponse({ error: 'Invalid PIN (4-64 chars)' }, 400, corsHeaders)
+        return jsonResponse({ error: 'Invalid PIN (4-128 chars)' }, 400, corsHeaders)
     }
     if (await ctx.store.getUserByUsername(username)) {
         return jsonResponse(
@@ -924,11 +958,23 @@ export async function handleAdminCreateUser(request, ctx, corsHeaders) {
             corsHeaders
         )
     }
-    const user = await ctx.store.createUserAsAdmin(
-        username,
-        await hashPin(pin),
-        false
-    )
+    let user
+    try {
+        user = await ctx.store.createUserAsAdmin(
+            username,
+            await hashPin(pin),
+            false
+        )
+    } catch (err) {
+        if (err?.code === 'ERR_SQLITE_ERROR' || /UNIQUE/i.test(err?.message || '')) {
+            return jsonResponse(
+                { error: 'Username already exists' },
+                409,
+                corsHeaders
+            )
+        }
+        throw err
+    }
     return jsonResponse({ id: user.id, username, pin }, 201, corsHeaders)
 }
 
@@ -1157,7 +1203,9 @@ export async function handleSharedLookup(request, ctx, corsHeaders) {
         }
     }
     if (!matchedRow) {
-        return jsonResponse({ found: true }, 200, corsHeaders)
+        // 非成員一律視為未找到並計入限速，徹底消除前綴枚舉 Oracle
+        lookupLimiter.recordFailure(rlKey)
+        return jsonResponse({ found: false }, 200, corsHeaders)
     }
     return jsonResponse(
         { found: true, uuid: matchedRow.ledger_uuid, name: matchedRow.name },
@@ -1188,6 +1236,7 @@ export async function handleSharedCreate(request, ctx, corsHeaders) {
     if (!isValidLedgerUuid(body.ledgerUuid)) {
         return jsonResponse({ error: 'Invalid ledgerUuid' }, 400, corsHeaders)
     }
+    const normalizedUuid = body.ledgerUuid.toLowerCase()
     const name =
         typeof body.name === 'string' && body.name.length <= 100
             ? body.name
@@ -1195,7 +1244,7 @@ export async function handleSharedCreate(request, ctx, corsHeaders) {
     if (body.content !== undefined && (typeof body.content !== 'object' || body.content === null)) {
         return jsonResponse({ error: 'content must be an object' }, 400, corsHeaders)
     }
-    const existing = await ctx.store.getSharedLedger(body.ledgerUuid)
+    const existing = await ctx.store.getSharedLedger(normalizedUuid)
     if (existing) {
         return jsonResponse(
             { error: 'Shared ledger already exists (use PUT to update)' },
@@ -1230,7 +1279,7 @@ export async function handleSharedCreate(request, ctx, corsHeaders) {
         }
     }
     try {
-        await ctx.store.createSharedLedger(body.ledgerUuid, user.id, name, content)
+        await ctx.store.createSharedLedger(normalizedUuid, user.id, name, content)
     } catch (err) {
         if (err.code === 'LEDGER_CONFLICT') {
             return jsonResponse(
@@ -1241,7 +1290,7 @@ export async function handleSharedCreate(request, ctx, corsHeaders) {
         }
         throw err
     }
-    return jsonResponse({ uuid: body.ledgerUuid, name }, 201, corsHeaders)
+    return jsonResponse({ uuid: normalizedUuid, name }, 201, corsHeaders)
 }
 
 /**
@@ -1352,11 +1401,22 @@ export async function handleSharedPut(
             )
         }
     }
-    const modifiedAt = await ctx.store.updateSharedLedgerContent(
-        uuid,
-        body.content
-    )
-    return jsonResponse({ modifiedAt }, 200, corsHeaders)
+    try {
+        const modifiedAt = await ctx.store.updateSharedLedgerContent(
+            uuid.toLowerCase(),
+            body.content
+        )
+        return jsonResponse({ modifiedAt }, 200, corsHeaders)
+    } catch (err) {
+        if (err.code === 'LEDGER_TOO_LARGE') {
+            return jsonResponse(
+                { error: 'Shared ledger exceeds maximum size limit' },
+                413,
+                corsHeaders
+            )
+        }
+        throw err
+    }
 }
 
 /**
@@ -1641,7 +1701,7 @@ export async function handleSelfHostRoute(request, ctx) {
         if (pathname === '/api/selfhost/shared' && method === 'POST') {
             return await handleSharedCreate(request, ctx, corsHeaders)
         }
-        if (pathname === '/api/selfhost/shared/lookup') {
+        if (pathname === '/api/selfhost/shared/lookup' && method === 'GET') {
             return await handleSharedLookup(request, ctx, corsHeaders)
         }
         const sharedMemberRemoveMatch = pathname.match(

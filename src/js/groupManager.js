@@ -151,10 +151,11 @@ export class GroupManager {
         const record = records.find(r => r.id === recordId)
         if (!record) return false
 
-        record.groupId = groupId
-        record.groupStatus = 'active'
-        record.ledgerId = meta.ledgerId
-        await this.dataService.updateRecord(record)
+        await this.dataService.updateRecord(record.id, {
+            groupId,
+            groupStatus: 'active',
+            ledgerId: meta.ledgerId,
+        })
         return true
     }
 
@@ -168,9 +169,10 @@ export class GroupManager {
         const record = records.find(r => r.id === recordId)
         if (!record || !record.groupId) return false
 
-        record.groupId = null
-        record.groupStatus = null
-        await this.dataService.updateRecord(record)
+        await this.dataService.updateRecord(record.id, {
+            groupId: null,
+            groupStatus: null,
+        })
         return true
     }
 

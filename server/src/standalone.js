@@ -30,7 +30,7 @@ import { existsSync, statSync } from 'node:fs'
 import { resolve, normalize, extname, join, sep } from 'node:path'
 import { handleRequest } from './index.js'
 import { getSecurityHeaders, getCorsHeadersForOrigin } from './http.js'
-import { isPrivateOrLoopbackIp } from './auth.js'
+import { isPrivateOrLoopbackIp, setRequestSocketIp } from './auth.js'
 import { SqliteStore } from './db.js'
 
 const PORT = parseInt(process.env.PORT || '8080', 10)
@@ -129,6 +129,8 @@ if (process.env.SELF_HOST_ADMIN_TOKEN) {
                 Number.isFinite(parsedQuota) && parsedQuota >= 0
                     ? parsedQuota
                     : 500 * 1024 * 1024,
+            MAX_BACKUP_BODY_BYTES:
+                (Number(process.env.MAX_BACKUP_MB) || 50) * 1024 * 1024 + 65536,
             SELF_HOST_ALLOW_REGISTER: allowRegister,
             SELF_HOST_DISABLE_WEB_ADMIN: disableWebAdmin,
         },
@@ -358,13 +360,14 @@ async function toWebRequest(req, parsedUrl) {
         if (value)
             headers.set(key, Array.isArray(value) ? value.join(', ') : value)
     }
-    // 底層 TCP Socket 遠端 IP（防標頭未啟用反代時限速器全站共用 local）
+    // 剝除外部可能夾帶的內部標頭，真實 Socket IP 改由 WeakMap 傳遞
     headers.delete('x-socket-remote-address')
-    if (req.socket?.remoteAddress) {
-        headers.set('x-socket-remote-address', req.socket.remoteAddress)
-    }
 
-    const hasBody = req.method !== 'GET' && req.method !== 'HEAD'
+    // OPTIONS CORS Preflight 無請求本文且不帶 Authorization，不得進入預驗證 body 守衛而誤回 401
+    const hasBody =
+        req.method !== 'GET' &&
+        req.method !== 'HEAD' &&
+        req.method !== 'OPTIONS'
     let body = null
 
     if (hasBody) {
@@ -409,11 +412,15 @@ async function toWebRequest(req, parsedUrl) {
         body = Buffer.concat(chunks)
     }
 
-    return new Request(url, {
+    const webReq = new Request(url, {
         method: req.method,
         headers,
         body,
     })
+    if (req.socket?.remoteAddress) {
+        setRequestSocketIp(webReq, req.socket.remoteAddress)
+    }
+    return webReq
 }
 
 // ──────────────────────────────────────────────
@@ -504,6 +511,16 @@ const server = createServer(async (req, res) => {
                 }
                 return
             }
+        }
+
+        // 同步 DB meta 的 allow_register，讓 admin-cli.js set-register 修改後無需重啟即可生效
+        if (ctx?.store && !ctx.env.SELF_HOST_DISABLE_WEB_ADMIN) {
+            try {
+                const dbAllow = await ctx.store.getMeta('allow_register')
+                if (dbAllow !== null) {
+                    ctx.env.SELF_HOST_ALLOW_REGISTER = dbAllow === '1'
+                }
+            } catch (_) {}
         }
 
         const webRequest = await toWebRequest(req, rawUrl)

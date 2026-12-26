@@ -40,6 +40,39 @@ const SHARED_SCOPES = [
  * @description 提供 Google OAuth 登入、Drive 備份、多裝置同步功能
  */
 
+/** 共用帳本允許同步的資料表白名單（禁止設定類與本機衍生 credit_statements 跨帳本覆寫） */
+const ALLOWED_SHARED_STORES = new Set([
+    'ledgers',
+    'groupMeta',
+    'group_meta',
+    'accounts',
+    'contacts',
+    'debts',
+    'recurring_transactions',
+    'amortizations',
+    'records',
+])
+
+const DRIVE_OWNER_ROLES = new Set(['owner', 'organizer'])
+
+/** 校驗 Google Drive fileId / permissionId，防範 URL 路徑穿越與查詢注入 */
+function assertValidDriveId(id, label = 'fileId') {
+    const val = typeof id === 'string' ? id.trim() : ''
+    if (
+        !val ||
+        val.length > 256 ||
+        val.includes('..') ||
+        !/^[a-zA-Z0-9._-]+$/.test(val)
+    ) {
+        throw new Error(`Invalid Drive ${label}`)
+    }
+    return val
+}
+
+function escapeDriveQueryLiteral(str) {
+    return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+}
+
 const isNative =
     typeof window !== 'undefined' &&
     window.Capacitor?.isNativePlatform?.() === true
@@ -128,6 +161,12 @@ export class SyncService {
         /** @type {Promise<void>} 跨操作（sync / restore / signOut / import）互斥佇列 */
         this._syncLockTail = Promise.resolve()
 
+        /** @type {number} 目前持鎖深度（避免 restoreFromDrive / deleteAllCloudData 內觸發 signOut 自鎖） */
+        this._syncLockDepth = 0
+
+        /** @type {Map<string, number>} 本機已知刪除墓碑（storeName|uuid -> deletedAt），防止離線舊 update 復活已刪資料 */
+        this._deletionTombstones = new Map()
+
         /** @type {number} Session epoch（登出時遞增，中止進行中的非同步寫回） */
         this._sessionEpoch = 0
 
@@ -138,10 +177,28 @@ export class SyncService {
 
     /**
      * 統一互斥鎖：序列化 performSync / restoreFromDrive / signOut / importData，
-     * 防止背景同步與匯入清空、登出清除狀態重疊競爭。
+     * 並於支援 Web Locks 的瀏覽器環境額外加上跨分頁互斥，防止多分頁同時推送互蓋日誌。
      */
     _withSyncLock(fn) {
-        const run = this._syncLockTail.then(() => fn())
+        const executeLocked = async () => {
+            const runBody = async () => {
+                this._syncLockDepth++
+                try {
+                    return await fn()
+                } finally {
+                    this._syncLockDepth = Math.max(0, this._syncLockDepth - 1)
+                }
+            }
+            if (
+                typeof navigator !== 'undefined' &&
+                navigator.locks &&
+                typeof navigator.locks.request === 'function'
+            ) {
+                return navigator.locks.request('jijun_sync_lock', runBody)
+            }
+            return runBody()
+        }
+        const run = this._syncLockTail.then(executeLocked)
         this._syncLockTail = run.then(
             () => undefined,
             () => undefined
@@ -482,8 +539,13 @@ export class SyncService {
         }
 
         const data = await res.json()
+        const prevEmail = this.userInfo?.email?.toLowerCase() || null
+        const prevRefreshToken = this.refreshToken
         this.accessToken = data.access_token
-        this.refreshToken = data.refresh_token
+        // Google 增量授權／重授權常省略 refresh_token，未回傳時保留既有 refreshToken（待確認是否換帳號）
+        if (data.refresh_token) {
+            this.refreshToken = data.refresh_token
+        }
         this.tokenExpiresAt = Date.now() + (data.expires_in || 3600) * 1000
 
         // 切換到 Google 模式時清除自架登入（與 _saveSelfHostCredentials 對稱，
@@ -505,6 +567,13 @@ export class SyncService {
 
         // 取得使用者資訊
         await this.fetchUserInfo()
+        const newEmail = this.userInfo?.email?.toLowerCase() || null
+        if (!data.refresh_token) {
+            this.refreshToken =
+                prevEmail && newEmail && prevEmail !== newEmail
+                    ? null
+                    : prevRefreshToken
+        }
 
         // 儲存 tokens
         await this.saveTokens()
@@ -557,9 +626,11 @@ export class SyncService {
             })
 
             if (!res.ok) {
-                // Refresh token 可能已失效，清除登入狀態（在 performSync 持鎖期間避免重入 _withSyncLock 死鎖）
+                // Refresh token 可能已失效，清除登入狀態（凡持有 _withSyncLock 期間皆繞過外層鎖，避免 restoreFromDrive/deleteAllCloudData 死鎖）
                 if (res.status === 400 || res.status === 401) {
-                    await this.signOut({ bypassLock: this._syncing })
+                    await this.signOut({
+                        bypassLock: this._syncing || this._syncLockDepth > 0,
+                    })
                     throw new Error('Session expired, please sign in again')
                 }
                 throw new Error(`Token refresh failed (${res.status})`)
@@ -808,9 +879,12 @@ export class SyncService {
             ?.toLowerCase()
             ?.startsWith('basic')
         if (res.status === 401 && !isProxyAuthChallenge) {
-            // token 被伺服器端清除（例如 DB 重設或主動 logout）→ 自動登出
+            // token 被伺服器端清除（例如 DB 重設或主動 logout）→ 自動登出並遞增 sessionEpoch 停止排程
+            this._sessionEpoch++
             this.selfHostToken = null
             this.selfHostUsername = null
+            this.stopAutoSync()
+            this.stopAutoBackup()
             await this.dataService
                 .saveSetting({ key: 'sync_selfhost', value: null })
                 .catch(() => {})
@@ -950,7 +1024,11 @@ export class SyncService {
         if (res.status === 404) return null
         if (!res.ok) {
             const data = await res.json().catch(() => ({}))
-            throw new Error(data.error || `Shared ledger fetch failed (${res.status})`)
+            const err = new Error(
+                data.error || `Shared ledger fetch failed (${res.status})`
+            )
+            err.status = res.status
+            throw err
         }
         return res.json()
     }
@@ -1173,7 +1251,13 @@ export class SyncService {
                 try {
                     shared = await this._selfHostSharedFetch(ledger.sharedFileId)
                 } catch (fetchErr) {
-                    if (fetchErr.message && (fetchErr.message.includes('403') || fetchErr.message.includes('404'))) {
+                    const isRevoked =
+                        fetchErr?.status === 403 ||
+                        fetchErr?.status === 404 ||
+                        (fetchErr.message &&
+                            (fetchErr.message.includes('403') ||
+                                fetchErr.message.includes('404')))
+                    if (isRevoked) {
                         console.warn(`[SyncService] 自架共用帳本 "${ledger.name}" 已被雲端刪除或權限撤銷 (403/404)，自動降級為個人帳本`)
                         await this.dataService.updateLedger(ledger.id, {
                             isShared: false,
@@ -1187,8 +1271,14 @@ export class SyncService {
                 }
                 if (!shared) {
                     console.warn(
-                        `[SyncService] pushShared (self-host): 無法讀取 "${ledger.name}" 的雲端內容，略過`
+                        `[SyncService] 自架共用帳本 "${ledger.name}" 在雲端不存在 (404)，自動降級為個人帳本`
                     )
+                    await this.dataService.updateLedger(ledger.id, {
+                        isShared: false,
+                        sharedFileId: null,
+                        sharedProvider: null,
+                        type: 'personal',
+                    }, true)
                     continue
                 }
                 const cloudChanges = shared.content?.changes || []
@@ -1238,14 +1328,21 @@ export class SyncService {
      */
     async _selfHostPullSharedLedgerChanges() {
         const ledgers = await this.dataService.getLedgers()
-        const sharedLedgers = ledgers.filter(l => l.isShared && l.sharedFileId)
+        // 僅拉取自架共用帳本（排除 Google Drive 共用帳本）
+        const sharedLedgers = ledgers.filter(
+            l =>
+                l.isShared &&
+                l.sharedFileId &&
+                l.sharedProvider !== 'gdrive' &&
+                !l.sharedManifestId
+        )
 
         const appliedKeysSetting = await this.dataService.getSetting(
             'sync_shared_applied_keys'
         )
         const appliedKeys = new Set(appliedKeysSetting?.value || [])
         const seenInBatch = new Set()
-        const allRemoteChanges = []
+        let appliedAdded = false
 
         for (const ledger of sharedLedgers) {
             try {
@@ -1253,8 +1350,15 @@ export class SyncService {
                 const changes = shared?.content?.changes
                 if (!Array.isArray(changes)) continue
 
+                const ledgerChanges = []
                 for (const change of changes) {
-                    if (!change || typeof change !== 'object' || !change.storeName) continue
+                    if (
+                        !change ||
+                        typeof change !== 'object' ||
+                        !ALLOWED_SHARED_STORES.has(change.storeName)
+                    ) {
+                        continue
+                    }
                     if (change.deviceId === this.deviceId) continue
                     if (
                         change.storeName === 'ledgers' &&
@@ -1283,34 +1387,34 @@ export class SyncService {
                     const key = this._changeKey(change)
                     if (appliedKeys.has(key) || seenInBatch.has(key)) continue
                     seenInBatch.add(key)
-                    allRemoteChanges.push(change)
+                    ledgerChanges.push(change)
+                }
+
+                if (ledgerChanges.length > 0) {
+                    console.log(
+                        `[SyncService] pullShared (self-host): 收到 ${ledgerChanges.length} 筆遠端變更，準備套用...`
+                    )
+                    ledgerChanges.sort((a, b) => a.timestamp - b.timestamp)
+                    const appliedNow = await this.applyRemoteChanges(
+                        ledgerChanges,
+                        { isShared: true, allowedLedgerUuid: ledger.uuid }
+                    )
+                    const successfulKeys =
+                        appliedNow instanceof Set || Array.isArray(appliedNow)
+                            ? appliedNow
+                            : ledgerChanges.map(c => this._changeKey(c))
+                    for (const key of successfulKeys) {
+                        if (!appliedKeys.has(key)) {
+                            appliedKeys.add(key)
+                            appliedAdded = true
+                        }
+                    }
                 }
             } catch (e) {
                 console.warn(
                     `[SyncService] pullSharedLedgerChanges (self-host) failed for ledger ${ledger.name}:`,
                     e.message
                 )
-            }
-        }
-
-        let appliedAdded = false
-        if (allRemoteChanges.length > 0) {
-            console.log(
-                `[SyncService] pullShared (self-host): 收到 ${allRemoteChanges.length} 筆遠端變更，準備套用...`
-            )
-            allRemoteChanges.sort((a, b) => a.timestamp - b.timestamp)
-            const appliedNow = await this.applyRemoteChanges(allRemoteChanges, {
-                isShared: true,
-            })
-            const successfulKeys =
-                appliedNow instanceof Set || Array.isArray(appliedNow)
-                    ? appliedNow
-                    : allRemoteChanges.map(c => this._changeKey(c))
-            for (const key of successfulKeys) {
-                if (!appliedKeys.has(key)) {
-                    appliedKeys.add(key)
-                    appliedAdded = true
-                }
             }
         }
 
@@ -1577,74 +1681,79 @@ export class SyncService {
      * @returns {Promise<object>} 備份檔案的 metadata
      */
     async backupToDrive() {
-        if (this.selfHostToken) return this._selfHostBackup()
-        await this.ensureValidToken()
+        const runBackup = async () => {
+            if (this.selfHostToken) return this._selfHostBackup()
+            await this.ensureValidToken()
 
-        const exportData = await this.dataService.exportDataForSync()
-        exportData.backup_device = this.deviceId
-        exportData.backup_timestamp = Date.now()
+            const exportData = await this.dataService.exportDataForSync()
+            exportData.backup_device = this.deviceId
+            exportData.backup_timestamp = Date.now()
 
-        const fileName = `backup_${new Date().toISOString().replace(/[:.]/g, '-')}.json`
-        const fileContent = JSON.stringify(exportData)
+            const fileName = `backup_${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+            const fileContent = JSON.stringify(exportData)
 
-        // 使用 multipart upload
-        const metadata = {
-            name: fileName,
-            parents: ['appDataFolder'],
-            mimeType: 'application/json',
-        }
-
-        const boundary = '-------314159265358979323846'
-        const body = [
-            `--${boundary}`,
-            'Content-Type: application/json; charset=UTF-8',
-            '',
-            JSON.stringify(metadata),
-            `--${boundary}`,
-            'Content-Type: application/json; charset=UTF-8',
-            '',
-            fileContent,
-            `--${boundary}--`,
-        ].join('\r\n')
-
-        const res = await this._driveFetch(
-            'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
-            {
-                method: 'POST',
-                headers: {
-                    'Content-Type': `multipart/related; boundary=${boundary}`,
-                },
-                body,
+            // 使用 multipart upload
+            const metadata = {
+                name: fileName,
+                parents: ['appDataFolder'],
+                mimeType: 'application/json',
             }
-        )
 
-        if (!res.ok) {
-            const err = await res.json().catch(() => ({}))
-            throw new Error(
-                err.error?.message || `Backup failed (${res.status})`
+            const boundary = '-------314159265358979323846'
+            const body = [
+                `--${boundary}`,
+                'Content-Type: application/json; charset=UTF-8',
+                '',
+                JSON.stringify(metadata),
+                `--${boundary}`,
+                'Content-Type: application/json; charset=UTF-8',
+                '',
+                fileContent,
+                `--${boundary}--`,
+            ].join('\r\n')
+
+            const res = await this._driveFetch(
+                'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': `multipart/related; boundary=${boundary}`,
+                    },
+                    body,
+                }
             )
+
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}))
+                throw new Error(
+                    err.error?.message || `Backup failed (${res.status})`
+                )
+            }
+
+            const uploaded = await res.json()
+            if (!uploaded?.id) {
+                throw new Error('Backup failed: missing file id from Drive')
+            }
+
+            // 記錄最後備份時間（僅在確認 Drive 回傳檔案 ID 後寫入）
+            await this.dataService.saveSetting({
+                key: 'sync_last_backup',
+                value: {
+                    timestamp: Date.now(),
+                    fileName,
+                    fileId: uploaded.id,
+                    provider: 'gdrive',
+                },
+            })
+
+            // 備份成功後再清理舊備份（避免上傳失敗時先誤刪舊備份）
+            await this.cleanupOldBackups()
+
+            return uploaded
         }
-
-        const uploaded = await res.json()
-        if (!uploaded?.id) {
-            throw new Error('Backup failed: missing file id from Drive')
-        }
-
-        // 記錄最後備份時間（僅在確認 Drive 回傳檔案 ID 後寫入）
-        await this.dataService.saveSetting({
-            key: 'sync_last_backup',
-            value: {
-                timestamp: Date.now(),
-                fileName,
-                fileId: uploaded.id,
-                provider: 'gdrive',
-            },
-        })
-
-        // 備份成功後再清理舊備份（避免上傳失敗時先誤刪舊備份）
-        await this.cleanupOldBackups()
-
-        return uploaded
+        return this._syncLockDepth > 0
+            ? runBackup()
+            : this._withSyncLock(runBackup)
     }
 
     /**
@@ -1887,9 +1996,9 @@ export class SyncService {
 
         const drivePushKey = 'sync_last_push_timestamp_drive'
         const lastPush = await this.dataService.getSetting(drivePushKey)
-        // 唯有 Drive 專屬水位不存在時，一律執行 seedAllDataToSyncLog 確保首次推至 Drive 時歷史資料完整上傳
+        // 唯有 Drive 專屬水位不存在或為 null（例如清空雲端資料後），一律執行 seedAllDataToSyncLog 確保歷史資料完整上傳
         let since = lastPush?.value ?? 0
-        if (!lastPush) {
+        if (!lastPush || !lastPush.value) {
             if (typeof this.dataService.seedAllDataToSyncLog === 'function') {
                 await this.dataService.seedAllDataToSyncLog()
             }
@@ -1902,6 +2011,7 @@ export class SyncService {
         const patchedFlag = await this.dataService.getSetting(
             'repair_shared_sync_done'
         )
+        let shouldMarkRepairDone = false
         if (!patchedFlag || !patchedFlag.value) {
             const ledgers = await this.dataService.getLedgers()
             const sharedLedgers = ledgers.filter(l => l.isShared)
@@ -1927,14 +2037,19 @@ export class SyncService {
                     }
                 }
             }
-            await this.dataService.saveSetting({
-                key: 'repair_shared_sync_done',
-                value: true,
-            })
+            shouldMarkRepairDone = true
         }
         // ============================================
 
-        if (changes.length === 0) return null
+        if (changes.length === 0) {
+            if (shouldMarkRepairDone) {
+                await this.dataService.saveSetting({
+                    key: 'repair_shared_sync_done',
+                    value: true,
+                })
+            }
+            return null
+        }
 
         const syncData = {
             deviceId: this.deviceId,
@@ -1953,29 +2068,56 @@ export class SyncService {
         }))
 
         if (existingFileId) {
-            // 嚴格下載現有內容，合併後更新（任何下載錯誤均拋出，避免暫時性錯誤覆寫為空）
-            const res = await this._downloadFileStrict(existingFileId)
-            const existing = res || { changes: [] }
-            const existingChanges = Array.isArray(existing.changes)
-                ? existing.changes
-                : []
-            const cloudKeys = new Set(
-                existingChanges.map(c => this._changeKey(c))
-            )
-            const seenIncoming = new Set()
-            const missing = formattedChanges.filter(c => {
-                const key = this._changeKey(c)
-                if (cloudKeys.has(key) || seenIncoming.has(key)) return false
-                seenIncoming.add(key)
-                return true
-            })
+            // 嚴格下載現有內容，合併後以 ETag If-Match 樂觀鎖重試更新，防多分頁併發覆蓋
+            let uploaded = false
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const res = await this._downloadFileStrict(existingFileId, {
+                    withMeta: true,
+                })
+                const existing =
+                    res && typeof res === 'object' && 'data' in res
+                        ? res.data || { changes: [] }
+                        : res || { changes: [] }
+                const etag = res?.etag || null
+                const existingChanges = Array.isArray(existing.changes)
+                    ? existing.changes
+                    : []
+                const cloudKeys = new Set(
+                    existingChanges.map(c => this._changeKey(c))
+                )
+                const seenIncoming = new Set()
+                const missing = formattedChanges.filter(c => {
+                    const key = this._changeKey(c)
+                    if (cloudKeys.has(key) || seenIncoming.has(key)) return false
+                    seenIncoming.add(key)
+                    return true
+                })
 
-            // N1 防護：雲端日誌按 _changeKey 去重，防止重試或滯留日誌重複附加造成雲端日誌膨脹
-            if (missing.length > 0) {
+                // N1 防護：雲端日誌按 _changeKey 去重，防止重試或滯留日誌重複附加造成雲端日誌膨脹
+                if (missing.length === 0) {
+                    uploaded = true
+                    break
+                }
                 existing.changes = [...existingChanges, ...missing]
                 existing.timestamp = Date.now()
                 existing.deviceId = this.deviceId
-                await this._updateFile(existingFileId, JSON.stringify(existing))
+                try {
+                    await this._updateFile(
+                        existingFileId,
+                        JSON.stringify(existing),
+                        etag
+                    )
+                    uploaded = true
+                    break
+                } catch (updErr) {
+                    if (updErr?.message?.includes('412') && attempt < 2) {
+                        continue
+                    }
+                    throw updErr
+                }
+            }
+            if (!uploaded) {
+                throw new Error('Failed to push sync log after retries')
             }
         } else {
             // 建立新檔案前亦去除批次內重複鍵
@@ -1988,6 +2130,13 @@ export class SyncService {
             })
             syncData.changes = uniqueChanges
             await this._createFile(fileName, JSON.stringify(syncData))
+        }
+
+        if (shouldMarkRepairDone) {
+            await this.dataService.saveSetting({
+                key: 'repair_shared_sync_done',
+                value: true,
+            })
         }
 
         // 成功推送至個人雲端日誌後，以 ID 精準清除本地 sync_log
@@ -2039,19 +2188,24 @@ export class SyncService {
             const pageParam = pageToken
                 ? `&pageToken=${encodeURIComponent(pageToken)}`
                 : ''
-            const resList = await fetch(
-                `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name contains 'sync_log_'&fields=nextPageToken,files(id,name,modifiedTime)&pageSize=100${pageParam}`,
-                {
-                    cache: 'no-store',
-                    headers: { Authorization: `Bearer ${this.accessToken}` },
-                }
+            // 直接列出 appDataFolder 並於客戶端過濾 sync_log_，避免 Drive q=name contains 底線分詞與索引延遲
+            const resList = await this._driveFetch(
+                `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=nextPageToken,files(id,name,modifiedTime,trashed)&pageSize=100${pageParam}`
             )
 
             if (!resList.ok)
                 throw new Error(`Failed to list sync logs (${resList.status})`)
             const data = await resList.json()
             if (Array.isArray(data.files)) {
-                files.push(...data.files)
+                files.push(
+                    ...data.files.filter(
+                        f =>
+                            f &&
+                            !f.trashed &&
+                            typeof f.name === 'string' &&
+                            f.name.startsWith('sync_log_')
+                    )
+                )
             }
             pageToken = data.nextPageToken || null
         } while (pageToken)
@@ -2204,10 +2358,51 @@ export class SyncService {
         for (const change of sortedChanges) {
             try {
                 const { operation, storeName, recordId, data } = change
+                const changeOptions = change._allowedLedgerUuid
+                    ? { ...options, allowedLedgerUuid: change._allowedLedgerUuid }
+                    : options
                 console.log(
                     `[SyncService] applyRemoteChange: ${operation} ${storeName}`,
                     data?.uuid || data?.name || recordId
                 )
+
+                // 共用帳本強制 store 白名單與 allowedLedgerUuid 隔離，防止惡意協作者跨帳本竄改個人設定/主帳本
+                if (changeOptions?.isShared) {
+                    if (!ALLOWED_SHARED_STORES.has(storeName)) {
+                        console.warn(
+                            `[SyncService] 拒絕共用帳本非法 store 變更: ${storeName}`
+                        )
+                        appliedKeys.add(this._changeKey(change))
+                        continue
+                    }
+                    if (
+                        changeOptions.allowedLedgerUuid &&
+                        data &&
+                        typeof data === 'object'
+                    ) {
+                        const changeLedgerUuid =
+                            storeName === 'ledgers' ? data.uuid : data.ledgerUuid
+                        if (
+                            changeLedgerUuid &&
+                            changeLedgerUuid !== changeOptions.allowedLedgerUuid
+                        ) {
+                            console.warn(
+                                `[SyncService] 拒絕跨帳本共用變更: ${changeLedgerUuid} !== ${changeOptions.allowedLedgerUuid}`
+                            )
+                            appliedKeys.add(this._changeKey(change))
+                            continue
+                        }
+                    }
+                }
+
+                // 防護 data 為 null/非物件的毒丸變更永久卡死 checkedMap
+                if (
+                    (operation === 'add' || operation === 'update') &&
+                    (!data || typeof data !== 'object')
+                ) {
+                    appliedKeys.add(this._changeKey(change))
+                    continue
+                }
 
                 // 預檢測：如果是 add 且 UUID 已存在，視為冪等成功略過，避免舊建立快照覆蓋本機較新資料
                 if (operation === 'add' && data?.uuid) {
@@ -2296,13 +2491,25 @@ export class SyncService {
 
                 switch (operation) {
                     case 'add':
-                        await this._applyAdd(storeName, data, options)
+                        await this._applyAdd(storeName, data, changeOptions)
                         break
                     case 'update':
-                        await this._applyUpdate(storeName, recordId, data, options)
+                        await this._applyUpdate(
+                            storeName,
+                            recordId,
+                            data,
+                            changeOptions,
+                            change.timestamp
+                        )
                         break
                     case 'delete':
-                        await this._applyDelete(storeName, recordId, data)
+                        await this._applyDelete(
+                            storeName,
+                            recordId,
+                            data,
+                            changeOptions,
+                            change.timestamp
+                        )
                         break
                     default:
                         console.warn(
@@ -2388,6 +2595,10 @@ export class SyncService {
                     key: 'sync_last_push_timestamp',
                     value: now,
                 })
+                await this.dataService.saveSetting({
+                    key: `sync_last_push_timestamp_selfhost_${this.selfHostUsername || 'default'}`,
+                    value: now,
+                })
             } catch (err) {
                 console.error(
                     '[SyncService] markAllRemoteChangesAsPulled (self-host) error:',
@@ -2405,17 +2616,21 @@ export class SyncService {
                 const pageParam = pageToken
                     ? `&pageToken=${encodeURIComponent(pageToken)}`
                     : ''
-                const resList = await fetch(
-                    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name contains 'sync_log_'&fields=nextPageToken,files(id,name,modifiedTime)&pageSize=100${pageParam}`,
-                    {
-                        cache: 'no-store',
-                        headers: { Authorization: `Bearer ${this.accessToken}` },
-                    }
+                const resList = await this._driveFetch(
+                    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=nextPageToken,files(id,name,modifiedTime,trashed)&pageSize=100${pageParam}`
                 )
                 if (!resList.ok) throw new Error('Failed to list sync logs')
                 const data = await resList.json()
                 if (Array.isArray(data.files)) {
-                    allFiles.push(...data.files)
+                    allFiles.push(
+                        ...data.files.filter(
+                            f =>
+                                f &&
+                                !f.trashed &&
+                                typeof f.name === 'string' &&
+                                f.name.startsWith('sync_log_')
+                        )
+                    )
                 }
                 pageToken = data.nextPageToken || null
             } while (pageToken)
@@ -2455,6 +2670,19 @@ export class SyncService {
             await this.dataService.saveSetting({
                 key: 'sync_personal_applied_keys',
                 value: [...appliedKeys],
+            })
+            const now = Date.now()
+            await this.dataService.saveSetting({
+                key: 'sync_last_sync',
+                value: now,
+            })
+            await this.dataService.saveSetting({
+                key: 'sync_last_push_timestamp_drive',
+                value: now,
+            })
+            await this.dataService.saveSetting({
+                key: 'sync_last_push_timestamp',
+                value: now,
             })
             console.log('[SyncService] Marked all remote changes as pulled.')
         } catch (err) {
@@ -2597,6 +2825,12 @@ export class SyncService {
                     const memberKeys = []
                     for (const change of data?.changes || []) {
                         if (change.deviceId === this.deviceId) continue
+                        if (!ALLOWED_SHARED_STORES.has(change.storeName)) {
+                            console.warn(
+                                `[SyncService] pullShared 略過非白名單 store: ${change.storeName}`
+                            )
+                            continue
+                        }
                         // M2/P2: 嚴格驗證 ledgerUuid 防範跨帳本資料污染
                         const changeLedgerUuid =
                             change.storeName === 'ledgers'
@@ -2612,7 +2846,10 @@ export class SyncService {
                         if (pendingKeys.has(key)) continue
                         pendingKeys.add(key)
                         memberKeys.push(key)
-                        allRemoteChanges.push(change)
+                        allRemoteChanges.push({
+                            ...change,
+                            _allowedLedgerUuid: targetUuid,
+                        })
                     }
                     pendingCheckpoints.push({
                         checkedKey,
@@ -2925,12 +3162,22 @@ export class SyncService {
     getDeviceId() {
         let id = localStorage.getItem('sync_device_id')
         if (!id) {
-            id =
-                'dev_' +
-                Date.now().toString(36) +
-                '_' +
-                Math.random().toString(36).substr(2, 8)
+            if (
+                typeof crypto !== 'undefined' &&
+                typeof crypto.randomUUID === 'function'
+            ) {
+                id = 'dev_' + crypto.randomUUID().replace(/-/g, '')
+            } else {
+                id =
+                    'dev_' +
+                    Date.now().toString(36) +
+                    '_' +
+                    Math.random().toString(36).slice(2, 10)
+            }
             localStorage.setItem('sync_device_id', id)
+        }
+        if (this.dataService) {
+            this.dataService._syncDeviceId = id
         }
         return id
     }
@@ -2977,12 +3224,9 @@ export class SyncService {
      * @returns {Promise<string|null>} file ID or null
      */
     async _findFileInDrive(fileName) {
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(`name='${fileName}' and trashed=false`)}&fields=files(id)`,
-            {
-                cache: 'no-store',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
-            }
+        const safeName = escapeDriveQueryLiteral(fileName)
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(`name='${safeName}' and trashed=false`)}&fields=files(id)`
         )
         if (!res.ok) {
             throw new Error(`Drive search failed (${res.status})`)
@@ -2997,12 +3241,9 @@ export class SyncService {
      * @returns {Promise<number>}
      */
     async _getFileModifiedTime(fileId) {
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files/${fileId}?fields=modifiedTime`,
-            {
-                cache: 'no-store',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
-            }
+        const safeId = assertValidDriveId(fileId, 'fileId')
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(safeId)}?fields=modifiedTime`
         )
         if (!res.ok) throw new Error(`Failed to get file meta (${res.status})`)
         const data = await res.json()
@@ -3370,9 +3611,10 @@ export class SyncService {
 
             let changed = false
 
-            // 1. 去中心化撤銷對齊：若已授權成員從 manifest 移除，主動撤銷其對自己日誌檔的讀取權限
+            // 1. 去中心化撤銷對齊：僅以 Google Drive 伺服器端 ACL（validDriveEmails）為唯一真相源，
+            //    避免一般 writer 刪除 manifest.members 中的他人項目而誘導對等裝置撤銷受害者讀取權
             const toRevoke = [...granted].filter(
-                email => !activeEmails.has(email.toLowerCase())
+                email => !validDriveEmails.has(email.toLowerCase())
             )
             if (toRevoke.length > 0) {
                 try {
@@ -3492,36 +3734,57 @@ export class SyncService {
                 const mfRes = await this._downloadFileStrict(manifestId)
                 const mfData = mfRes?.data || mfRes
                 if (mfData && this._isBlockedInManifest(mfData)) {
-                    console.warn(
-                        `[SyncService] 裝置已從共用帳本 "${ledger.name}" 移除，自動降級為個人帳本`
-                    )
-                    await this.dataService.updateLedger(
-                        ledger.id,
-                        {
-                            isShared: false,
-                            sharedManifestId: null,
-                            sharedFileId: null,
-                        },
-                        true
-                    )
-                    ledger.isShared = false
-                    ledger.sharedManifestId = null
-                    ledger.sharedFileId = null
-
-                    const devLogKey = `sync_shared_devlog_${ledger.uuid}`
-                    const devLogId = (
-                        await this.dataService.getSetting(devLogKey)
-                    )?.value
-                    if (devLogId) {
-                        try {
-                            await this.deleteFile(devLogId)
-                        } catch (_) {}
-                        await this.dataService.saveSetting({
-                            key: devLogKey,
-                            value: null,
-                        })
+                    // 安全防護：一般 writer 可編輯 manifest JSON；若本帳號經 Drive 伺服器端 ACL 驗證為擁有者（owner/organizer），
+                    // 絕不可採信可被竄改的 manifest.removedMembers 而自我降級或刪除自己的 devLog
+                    let isDriveOwner = false
+                    try {
+                        const myEmail = this.userInfo?.email?.toLowerCase() || ''
+                        const perms = await this.getFilePermissions(
+                            manifestId,
+                            { interactive: false }
+                        )
+                        isDriveOwner =
+                            !!myEmail &&
+                            (perms || []).some(
+                                p =>
+                                    p.emailAddress?.toLowerCase() === myEmail &&
+                                    DRIVE_OWNER_ROLES.has(p.role)
+                            )
+                    } catch (_) {
+                        isDriveOwner = false
                     }
-                    throw new Error(`您已被移出共用帳本 "${ledger.name}"`)
+                    if (!isDriveOwner) {
+                        console.warn(
+                            `[SyncService] 裝置已從共用帳本 "${ledger.name}" 移除，自動降級為個人帳本`
+                        )
+                        await this.dataService.updateLedger(
+                            ledger.id,
+                            {
+                                isShared: false,
+                                sharedManifestId: null,
+                                sharedFileId: null,
+                            },
+                            true
+                        )
+                        ledger.isShared = false
+                        ledger.sharedManifestId = null
+                        ledger.sharedFileId = null
+
+                        const devLogKey = `sync_shared_devlog_${ledger.uuid}`
+                        const devLogId = (
+                            await this.dataService.getSetting(devLogKey)
+                        )?.value
+                        if (devLogId) {
+                            try {
+                                await this.deleteFile(devLogId)
+                            } catch (_) {}
+                            await this.dataService.saveSetting({
+                                key: devLogKey,
+                                value: null,
+                            })
+                        }
+                        throw new Error(`您已被移出共用帳本 "${ledger.name}"`)
+                    }
                 }
             } catch (mfErr) {
                 if (mfErr.message && mfErr.message.includes('404')) {
@@ -3908,6 +4171,12 @@ export class SyncService {
         const allChanges = []
         const collect = changes => {
             for (const c of changes || []) {
+                if (!c || !ALLOWED_SHARED_STORES.has(c.storeName)) {
+                    console.warn(
+                        `[SyncService] joinViaManifest 略過非白名單 store: ${c?.storeName}`
+                    )
+                    continue
+                }
                 // M2/N3/P2: 嚴格驗證 ledgerUuid 防範跨帳本資料污染
                 const changeLedgerUuid =
                     c.storeName === 'ledgers'
@@ -4094,12 +4363,9 @@ export class SyncService {
      * @returns {Promise<string|null>} file ID or null
      */
     async _findFile(fileName) {
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name='${fileName}'&fields=files(id)`,
-            {
-                cache: 'no-store',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
-            }
+        const safeName = escapeDriveQueryLiteral(fileName)
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${encodeURIComponent(`name='${safeName}' and trashed=false`)}&fields=files(id)`
         )
         if (!res.ok) return null
         const data = await res.json()
@@ -4111,12 +4377,12 @@ export class SyncService {
      * @param {string} fileId
      */
     async deleteFile(fileId) {
+        const safeId = assertValidDriveId(fileId, 'fileId')
         await this.ensureSharingPermission()
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files/${fileId}`,
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(safeId)}`,
             {
                 method: 'DELETE',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
             }
         )
         if (!res.ok && res.status !== 404) {
@@ -4130,12 +4396,9 @@ export class SyncService {
      * @returns {Promise<{data: object, etag: string}|null>}
      */
     async _downloadFile(fileId) {
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-            {
-                cache: 'no-store',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
-            }
+        const safeId = assertValidDriveId(fileId, 'fileId')
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(safeId)}?alt=media`
         )
         if (!res.ok) return { data: null, status: res.status }
         const data = await res.json()
@@ -4151,12 +4414,9 @@ export class SyncService {
      * @returns {Promise<object>} 解析後的 JSON 內容（若 withMeta 為 true 則回傳 { data, etag }）
      */
     async _downloadFileStrict(fileId, { withMeta = false } = {}) {
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-            {
-                cache: 'no-store',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
-            }
+        const safeId = assertValidDriveId(fileId, 'fileId')
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(safeId)}?alt=media`
         )
         if (!res.ok) throw new Error(`Failed to download file (${res.status})`)
         const data = await res.json()
@@ -4168,7 +4428,7 @@ export class SyncService {
                 (res._etag ?? null)
             if (!etag) {
                 console.warn(
-                    `[SyncService] 未能從回應標頭中取得 ETag (CORS 未暴露或 API 未提供)，降級為無樂觀鎖寫入: ${fileId}`
+                    `[SyncService] 未能從回應標頭中取得 ETag (CORS 未暴露或 API 未提供)，降級為無樂觀鎖寫入: ${safeId}`
                 )
             }
             return {
@@ -4205,12 +4465,11 @@ export class SyncService {
             `--${boundary}--`,
         ].join('\r\n')
 
-        const res = await fetch(
+        const res = await this._driveFetch(
             'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
             {
                 method: 'POST',
                 headers: {
-                    Authorization: `Bearer ${this.accessToken}`,
                     'Content-Type': `multipart/related; boundary=${boundary}`,
                 },
                 body,
@@ -4248,12 +4507,11 @@ export class SyncService {
             `--${boundary}--`,
         ].join('\r\n')
 
-        const res = await fetch(
+        const res = await this._driveFetch(
             'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
             {
                 method: 'POST',
                 headers: {
-                    Authorization: `Bearer ${this.accessToken}`,
                     'Content-Type': `multipart/related; boundary=${boundary}`,
                 },
                 body,
@@ -4272,6 +4530,7 @@ export class SyncService {
      * @param {string} [role='writer']
      */
     async grantFilePermission(fileId, emailAddress, role = 'writer') {
+        const safeId = assertValidDriveId(fileId, 'fileId')
         await this.ensureSharingPermission()
 
         const body = {
@@ -4280,12 +4539,11 @@ export class SyncService {
             emailAddress: emailAddress,
         }
 
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files/${fileId}/permissions?sendNotificationEmail=false`,
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(safeId)}/permissions?sendNotificationEmail=false`,
             {
                 method: 'POST',
                 headers: {
-                    Authorization: `Bearer ${this.accessToken}`,
                     'Content-Type': 'application/json',
                 },
                 body: JSON.stringify(body),
@@ -4310,16 +4568,18 @@ export class SyncService {
     /**
      * 拿取檔案目前的權限清單
      * @param {string} fileId
+     * @param {{ interactive?: boolean }} [options]
      * @returns {Promise<Array>}
      */
-    async getFilePermissions(fileId) {
-        await this.ensureSharingPermission()
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files/${fileId}/permissions?fields=permissions(id,type,emailAddress,role,displayName)`,
-            {
-                cache: 'no-store',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
-            }
+    async getFilePermissions(fileId, { interactive = true } = {}) {
+        const safeId = assertValidDriveId(fileId, 'fileId')
+        if (interactive) {
+            await this.ensureSharingPermission()
+        } else {
+            await this.ensureValidToken()
+        }
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(safeId)}/permissions?fields=permissions(id,type,emailAddress,role,displayName)`
         )
         if (!res.ok) throw new Error('Failed to get permissions')
         const data = await res.json()
@@ -4332,12 +4592,13 @@ export class SyncService {
      * @param {string} permissionId
      */
     async removeFilePermission(fileId, permissionId) {
+        const safeFileId = assertValidDriveId(fileId, 'fileId')
+        const safePermId = assertValidDriveId(permissionId, 'permissionId')
         await this.ensureSharingPermission()
-        const res = await fetch(
-            `https://www.googleapis.com/drive/v3/files/${fileId}/permissions/${permissionId}`,
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(safeFileId)}/permissions/${encodeURIComponent(safePermId)}`,
             {
                 method: 'DELETE',
-                headers: { Authorization: `Bearer ${this.accessToken}` },
             }
         )
         if (!res.ok) throw new Error('Failed to remove permission')
@@ -4350,15 +4611,15 @@ export class SyncService {
      * @param {string|null} [matchTag=null] - 用於樂觀鎖的 ETag
      */
     async _updateFile(fileId, content, matchTag = null) {
+        const safeId = assertValidDriveId(fileId, 'fileId')
         const headers = {
-            Authorization: `Bearer ${this.accessToken}`,
             'Content-Type': 'application/json',
         }
         if (matchTag) {
             headers['If-Match'] = matchTag
         }
-        const res = await fetch(
-            `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`,
+        const res = await this._driveFetch(
+            `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(safeId)}?uploadType=media`,
             {
                 method: 'PATCH',
                 headers,
@@ -4470,9 +4731,13 @@ export class SyncService {
             console.log(
                 `[SyncService] _resolveLedgerId: uuid=${data.ledgerUuid}, matched=${matched?.id} (${matched?.name}), activeLedgerId=${this.dataService.activeLedgerId}`
             )
-            // 共用帳本若未匹配到任何帳本，不回退至本地使用中的個人 activeLedgerId
+            // 共用帳本若未匹配到任何帳本，絕不保留遠端整數 ledgerId (如 1)，Fail-Closed 標記未解析
             if (!matched && options?.isShared) {
-                return data
+                return {
+                    ...data,
+                    ledgerId: null,
+                    _unresolvedSharedLedger: true,
+                }
             }
             return {
                 ...data,
@@ -4481,6 +4746,13 @@ export class SyncService {
                     : this.dataService.activeLedgerId,
             }
         } catch (_) {
+            if (options?.isShared) {
+                return {
+                    ...data,
+                    ledgerId: null,
+                    _unresolvedSharedLedger: true,
+                }
+            }
             return data
         }
     }
@@ -4657,9 +4929,10 @@ export class SyncService {
                 'groupMeta',
                 data.groupUuid
             )
-            return { ...data, groupId: group ? group.id : data.groupId || null }
+            // Fail-Closed：查無 UUID 時置 null，絕不保留來源裝置整數/外來 groupId 錯掛
+            return { ...data, groupId: group ? group.id : null }
         } catch (_) {
-            return data
+            return { ...data, groupId: null }
         }
     }
 
@@ -4670,12 +4943,13 @@ export class SyncService {
                 'amortizations',
                 data.amortizationUuid
             )
+            // Fail-Closed：查無 UUID 時置 null，絕不保留來源裝置整數 PK
             return {
                 ...data,
-                amortizationId: amort ? amort.id : data.amortizationId || null,
+                amortizationId: amort ? amort.id : null,
             }
         } catch (_) {
-            return data
+            return { ...data, amortizationId: null }
         }
     }
 
@@ -4906,6 +5180,7 @@ export class SyncService {
                     data,
                     options
                 )
+                if (resolvedGroupMeta._unresolvedSharedLedger) return
                 await this.dataService.saveGroupMeta(resolvedGroupMeta, true)
                 break
             }
@@ -4914,11 +5189,14 @@ export class SyncService {
                 break
             }
             case 'records': {
-                // 同步時解析全部外鍵 UUID
+                // 同步時解析全部外鍵 UUID（含 groupUuid）
                 let resolvedRecord = await this._resolveLedgerId(data, options)
+                if (resolvedRecord._unresolvedSharedLedger) return
                 resolvedRecord =
                     await this._resolveRecordAccountId(resolvedRecord)
                 resolvedRecord = await this._resolveRecordDebtId(resolvedRecord)
+                resolvedRecord =
+                    await this._resolveRecordGroupId(resolvedRecord)
                 resolvedRecord =
                     await this._resolveRecordAmortizationId(resolvedRecord)
                 await this.dataService.addRecord(resolvedRecord, true)
@@ -4929,6 +5207,7 @@ export class SyncService {
                     data,
                     options
                 )
+                if (resolvedAccount._unresolvedSharedLedger) return
                 resolvedAccount =
                     await this._resolveAccountAutoPayAccountId(resolvedAccount)
                 const targetLedgerId = resolvedAccount.ledgerId || 1
@@ -5143,7 +5422,17 @@ export class SyncService {
      * @param {object} data
      * @param {object} [options={}]
      */
-    async _applyUpdate(storeName, recordId, data, options = {}) {
+    async _applyUpdate(
+        storeName,
+        recordId,
+        data,
+        options = {},
+        changeTimestamp = null
+    ) {
+        if (!data || typeof data !== 'object') return
+        if (options?.isShared && !ALLOWED_SHARED_STORES.has(storeName)) {
+            return
+        }
         // Per-ledger custom_categories
         if (
             storeName === 'custom_categories' ||
@@ -5315,6 +5604,28 @@ export class SyncService {
                 data.uuid
             )
             if (existing) {
+                if (
+                    !(await this._isAllowedSharedTarget(
+                        storeName,
+                        existing,
+                        data,
+                        options
+                    ))
+                ) {
+                    console.warn(
+                        `[SyncService] 拒絕共用帳本跨帳本更新: ${storeName} (${data.uuid})`
+                    )
+                    return
+                }
+                // LWW 時間戳保護：若本機紀錄的 updatedAt 明確晚於遠端變更時間戳，略過過期離線覆寫
+                const incomingTs = Number(changeTimestamp ?? data.updatedAt) || 0
+                const localTs = Number(existing.updatedAt) || 0
+                if (incomingTs > 0 && localTs > incomingTs) {
+                    console.log(
+                        `[SyncService] 略過較舊遠端更新 (${incomingTs} < ${localTs}): ${storeName} ${data.uuid}`
+                    )
+                    return
+                }
                 await this._applyUpdateWithId(
                     storeName,
                     existing.id,
@@ -5323,6 +5634,16 @@ export class SyncService {
                 )
                 return
             } else {
+                // 刪除墓碑防護：若此 UUID 已被較新的 delete 刪除，禁止較舊離線 update 透過 upsert 幽靈復活
+                const tombstoneKey = `${storeName}|${data.uuid}`
+                const deletedAt = this._deletionTombstones.get(tombstoneKey) || 0
+                const incomingTs = Number(changeTimestamp ?? data.updatedAt) || 0
+                if (deletedAt > 0 && (incomingTs === 0 || incomingTs <= deletedAt)) {
+                    console.log(
+                        `[SyncService] 略過已刪除項目之過期更新（防幽靈復活）: ${storeName} ${data.uuid}`
+                    )
+                    return
+                }
                 // 針對預設帳本 (id: 1) 的特殊處理：不同裝置初始化時預設帳本會有不同的 UUID，
                 // 若個人同步時發現來源為個人預設帳本，且本地也有預設帳本，則應合併（更新）而非新增。
                 // 但若為共用帳本 (data.isShared 或 options.isShared)，嚴禁覆寫受邀者的本地預設帳本！(C3 / N2 防護)
@@ -5509,11 +5830,14 @@ export class SyncService {
                 break
             }
             case 'records': {
-                // 同步時解析全部外鍵 UUID
+                // 同步時解析全部外鍵 UUID（含 groupUuid）
                 let resolvedRecord = await this._resolveLedgerId(data, options)
+                if (resolvedRecord._unresolvedSharedLedger) return
                 resolvedRecord =
                     await this._resolveRecordAccountId(resolvedRecord)
                 resolvedRecord = await this._resolveRecordDebtId(resolvedRecord)
+                resolvedRecord =
+                    await this._resolveRecordGroupId(resolvedRecord)
                 resolvedRecord =
                     await this._resolveRecordAmortizationId(resolvedRecord)
                 await this.dataService.updateRecord(id, resolvedRecord, true)
@@ -5649,25 +5973,86 @@ export class SyncService {
     }
 
     /**
+     * 檢查共用同步是否允許存取本地實體（禁止共用帳本變更操作不屬於目標共用帳本的本機個人資料）。
+     */
+    async _isAllowedSharedTarget(storeName, existing, data, options = {}) {
+        if (!options?.isShared) return true
+        if (!ALLOWED_SHARED_STORES.has(storeName)) return false
+        if (storeName === 'ledgers') {
+            if (existing?.id === 1 && !existing?.isShared) return false
+            if (
+                options.allowedLedgerUuid &&
+                existing?.uuid &&
+                existing.uuid !== options.allowedLedgerUuid
+            ) {
+                return false
+            }
+            return true
+        }
+        const targetUuid = options.allowedLedgerUuid || data?.ledgerUuid
+        if (!targetUuid) return false
+        const ledgers = await this.dataService.getLedgers()
+        const targetLedger = (ledgers || []).find(l => l.uuid === targetUuid)
+        if (!targetLedger || !targetLedger.isShared) return false
+        return (existing?.ledgerId || 1) === targetLedger.id
+    }
+
+    /**
      * @param {string} storeName
      * @param {number|string} recordId
      * @param {object} data (Optional, may contain UUID)
+     * @param {object} [options={}]
+     * @param {number|null} [changeTimestamp=null]
      */
-    async _applyDelete(storeName, recordId, data) {
+    async _applyDelete(
+        storeName,
+        recordId,
+        data,
+        options = {},
+        changeTimestamp = null
+    ) {
+        if (options?.isShared && !ALLOWED_SHARED_STORES.has(storeName)) {
+            return
+        }
         // Try to find by UUID
         if (data && data.uuid) {
+            // 記錄刪除墓碑，避免後續抵達的較舊離線 update 透過 upsert 復活已刪資料
+            const tombstoneKey = `${storeName}|${data.uuid}`
+            const deletedAt = Number(changeTimestamp) || Date.now()
+            this._deletionTombstones.set(
+                tombstoneKey,
+                Math.max(this._deletionTombstones.get(tombstoneKey) || 0, deletedAt)
+            )
+
             const existing = await this.dataService.getByUUID(
                 storeName,
                 data.uuid
             )
             if (existing) {
+                if (
+                    !(await this._isAllowedSharedTarget(
+                        storeName,
+                        existing,
+                        data,
+                        options
+                    ))
+                ) {
+                    console.warn(
+                        `[SyncService] 拒絕共用帳本跨帳本刪除: ${storeName} (${data.uuid})`
+                    )
+                    return
+                }
                 await this._applyDeleteWithId(storeName, existing.id)
                 return
             } else {
                 // Secondary business key lookup for delete:
-                // 若遠端刪除的 UUID 在本地不存在（例如因跨裝置/還原時歷史 UUID 分歧），嘗試依業務特徵刪除，防止刪除脫鉤！
+                // 絕不信任遠端整數 data.ledgerId || 1，統一經 _resolveLedgerId 解析目標帳本 ID
+                const resolvedDelete = await this._resolveLedgerId(data, options)
+                if (options?.isShared && (resolvedDelete._unresolvedSharedLedger || !resolvedDelete.ledgerId)) {
+                    return
+                }
+                const targetLedgerId = resolvedDelete.ledgerId || 1
                 if (storeName === 'accounts' && data.name && typeof this.dataService.getAccounts === 'function') {
-                    const targetLedgerId = data.ledgerId || 1
                     const normName = data.name.trim().toLowerCase()
                     const accounts = await this.dataService.getAccounts({
                         allLedgers: true,
@@ -5677,12 +6062,19 @@ export class SyncService {
                             (a.ledgerId || 1) === targetLedgerId &&
                             (a.name || '').trim().toLowerCase() === normName
                     )
-                    if (match) {
+                    if (
+                        match &&
+                        (await this._isAllowedSharedTarget(
+                            storeName,
+                            match,
+                            data,
+                            options
+                        ))
+                    ) {
                         await this._applyDeleteWithId(storeName, match.id)
                         return
                     }
                 } else if (storeName === 'contacts' && data.name && typeof this.dataService.getContacts === 'function') {
-                    const targetLedgerId = data.ledgerId || 1
                     const normName = data.name.trim().toLowerCase()
                     const contacts = await this.dataService.getContacts({
                         allLedgers: true,
@@ -5692,7 +6084,15 @@ export class SyncService {
                             (c.ledgerId || 1) === targetLedgerId &&
                             (c.name || '').trim().toLowerCase() === normName
                     )
-                    if (match) {
+                    if (
+                        match &&
+                        (await this._isAllowedSharedTarget(
+                            storeName,
+                            match,
+                            data,
+                            options
+                        ))
+                    ) {
                         await this._applyDeleteWithId(storeName, match.id)
                         return
                     }
@@ -5701,7 +6101,6 @@ export class SyncService {
                     data.description &&
                     typeof this.dataService.getRecurringTransactions === 'function'
                 ) {
-                    const targetLedgerId = data.ledgerId || 1
                     const recurringTxs =
                         await this.dataService.getRecurringTransactions({
                             allLedgers: true,
@@ -5712,7 +6111,15 @@ export class SyncService {
                             (r.description || '').trim() ===
                                 data.description.trim()
                     )
-                    if (match) {
+                    if (
+                        match &&
+                        (await this._isAllowedSharedTarget(
+                            storeName,
+                            match,
+                            data,
+                            options
+                        ))
+                    ) {
                         await this._applyDeleteWithId(storeName, match.id)
                         return
                     }

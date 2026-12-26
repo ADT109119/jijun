@@ -348,6 +348,74 @@ describe('Router', () => {
             await router.handleRouteChange()
             expect(capturedParams.params).toBeDefined()
         })
+
+        it('路由切換時應自動關閉預算彈窗並清理殘留固定層彈窗', async () => {
+            const closeBudgetModal = vi.fn(() => {
+                document.getElementById('budget-modal')?.remove()
+            })
+            const closeBudgetMonthPickerModal = vi.fn(() => {
+                document.getElementById('budget-month-picker-modal')?.remove()
+            })
+            mockApp.budgetManager = {
+                closeBudgetModal,
+                closeBudgetMonthPickerModal,
+            }
+
+            const homePage = { render: vi.fn() }
+            const recordsPage = { render: vi.fn() }
+            router.register('home', homePage)
+            router.register('records', recordsPage)
+
+            Object.defineProperty(window, 'location', {
+                value: new URL('http://localhost/#home'),
+                writable: true,
+                configurable: true,
+            })
+            await router.handleRouteChange()
+
+            // 模擬在首頁開啟預算彈窗與月份選擇彈窗
+            const budgetModal = document.createElement('div')
+            budgetModal.id = 'budget-modal'
+            document.body.appendChild(budgetModal)
+            const monthModal = document.createElement('div')
+            monthModal.id = 'budget-month-picker-modal'
+            document.body.appendChild(monthModal)
+
+            // 改網址 hash 切換至 #records
+            Object.defineProperty(window, 'location', {
+                value: new URL('http://localhost/#records'),
+                writable: true,
+                configurable: true,
+            })
+            await router.handleRouteChange()
+
+            expect(closeBudgetModal).toHaveBeenCalled()
+            expect(closeBudgetMonthPickerModal).toHaveBeenCalled()
+            expect(document.getElementById('budget-modal')).toBeNull()
+            expect(
+                document.getElementById('budget-month-picker-modal')
+            ).toBeNull()
+            expect(recordsPage.render).toHaveBeenCalled()
+        })
+
+        it('即使沒有 budgetManager 實例，路由切換時也應移除殘留的 #budget-modal', async () => {
+            const settingsPage = { render: vi.fn() }
+            router.register('settings', settingsPage)
+
+            const staleModal = document.createElement('div')
+            staleModal.id = 'budget-modal'
+            document.body.appendChild(staleModal)
+
+            Object.defineProperty(window, 'location', {
+                value: new URL('http://localhost/#settings'),
+                writable: true,
+                configurable: true,
+            })
+            await router.handleRouteChange()
+
+            expect(document.getElementById('budget-modal')).toBeNull()
+            expect(settingsPage.render).toHaveBeenCalled()
+        })
     })
 
     describe('updateActiveNavItem', () => {

@@ -1,7 +1,7 @@
 [
     {
         "icon": "fa-brands fa-github",
-        "color": "#333",
+        "color": "#333333",
         "title": "為此專案按個 Star ⭐",
         "description": "你的 Star 是我持續開發的動力！",
         "buttonText": "前往 GitHub",
@@ -37,7 +37,7 @@
     },
     {
         "icon": "",
-        "color": "#333",
+        "color": "#333333",
         "title": "分佈式 LLM 推理桌面應用程式",
         "description": "一個基於 llama.cpp 的分佈式 LLM 推理程式，讓您能夠利用區域網路內的多台電腦協同進行大型語言模型的分佈式推理，使用 Electron 的製作跨平台桌面應用程式操作 UI。",
         "buttonText": "前往 GitHub",

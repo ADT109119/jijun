@@ -215,7 +215,11 @@ export class GuideManager {
      * 啟動時調用。決定是否展示歡迎導覽 / 版本更新導覽。
      * @param {string} currentVersion 當前應用版本 (e.g. '2.1.7.3')
      */
-    init(currentVersion = '__APP_VERSION__') {
+    init(
+        currentVersion = typeof __APP_VERSION__ !== 'undefined'
+            ? __APP_VERSION__
+            : ''
+    ) {
         this.latestVersion = currentVersion
 
         // 初次開啟：展示歡迎 Modal
@@ -233,7 +237,8 @@ export class GuideManager {
     showWelcomeModal() {
         // 若未通過 init() 設定版本（如從設定頁手動開啟），使用默認值以便正確標記完成
         if (!this.latestVersion) {
-            this.latestVersion = '__APP_VERSION__'
+            this.latestVersion =
+                typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''
         }
 
         const existing = document.getElementById('guide-welcome-modal')

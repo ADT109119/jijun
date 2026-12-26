@@ -7,6 +7,7 @@ import {
     escapeHTML,
     getSafeIconClass,
     safeJsonParse,
+    roundMoney,
 } from './utils.js'
 import Sortable from 'sortablejs'
 
@@ -22,6 +23,9 @@ export class BudgetManager {
         // #AB4：月預算目前選擇的月份偏移（0 = 本月，1 = 下月，可選未來月份預覽）
         this.budgetMonthOffset = 0
         this._budgetSortable = null
+        this._budgetFocusTimer = null
+        this._onBudgetModalHashChange = null
+        this._onMonthPickerHashChange = null
     }
 
     async loadBudget() {
@@ -359,10 +363,14 @@ export class BudgetManager {
         let excludedAmount = 0
         const uniqueExcluded = new Set(this.excludedBudgetCategories)
         for (const catId of uniqueExcluded) {
-            excludedAmount += stats.expenseByCategory[catId] || 0
+            excludedAmount = roundMoney(
+                excludedAmount + (stats.expenseByCategory[catId] || 0)
+            )
         }
-        const spent = Math.max(0, stats.totalExpense - excludedAmount)
-        const remaining = Math.max(0, this.currentBudget - spent)
+        const spent = roundMoney(
+            Math.max(0, roundMoney(stats.totalExpense) - excludedAmount)
+        )
+        const remaining = roundMoney(Math.max(0, this.currentBudget - spent))
         const percentage =
             this.currentBudget > 0 ? (spent / this.currentBudget) * 100 : 0
 
@@ -371,8 +379,8 @@ export class BudgetManager {
             this.categoryBudgets
         )) {
             if (budgetAmount <= 0) continue
-            const catSpent = stats.expenseByCategory[categoryId] || 0
-            const catRemaining = Math.max(0, budgetAmount - catSpent)
+            const catSpent = roundMoney(stats.expenseByCategory[categoryId] || 0)
+            const catRemaining = roundMoney(Math.max(0, budgetAmount - catSpent))
             const catPercentage =
                 budgetAmount > 0 ? (catSpent / budgetAmount) * 100 : 0
             
@@ -478,7 +486,7 @@ export class BudgetManager {
               <div class="budget-info">
                   <div class="text-wabi-text-secondary text-sm">${isOverBudget ? '超出預算' : '剩餘預算'}</div>
                   <div class="font-bold text-3xl ${isOverBudget ? 'text-wabi-expense' : 'text-wabi-primary'}">
-                    ${isOverBudget ? '-' : ''}${formatCurrency(Math.abs(status.remaining))}
+                    ${isOverBudget ? '-' : ''}${formatCurrency(isOverBudget ? roundMoney(Math.abs(status.spent - status.budget)) : Math.abs(status.remaining))}
                   </div>
                   <div class="text-xs text-wabi mt-1">${formatCurrency(status.spent)} / ${formatCurrency(status.budget)}</div>
                   ${previewHint}
@@ -594,6 +602,13 @@ export class BudgetManager {
 
         document.body.appendChild(modal)
 
+        if (typeof window !== 'undefined') {
+            this._onMonthPickerHashChange = () => {
+                this.closeBudgetMonthPickerModal()
+            }
+            window.addEventListener('hashchange', this._onMonthPickerHashChange)
+        }
+
         modal
             .querySelector('#confirm-budget-month-btn')
             .addEventListener('click', () => {
@@ -623,6 +638,13 @@ export class BudgetManager {
     }
 
     closeBudgetMonthPickerModal() {
+        if (this._onMonthPickerHashChange && typeof window !== 'undefined') {
+            window.removeEventListener(
+                'hashchange',
+                this._onMonthPickerHashChange
+            )
+            this._onMonthPickerHashChange = null
+        }
         const modal = document.getElementById('budget-month-picker-modal')
         if (modal) {
             modal.remove()
@@ -707,6 +729,13 @@ export class BudgetManager {
     `
 
         document.body.appendChild(modal)
+
+        if (typeof window !== 'undefined') {
+            this._onBudgetModalHashChange = () => {
+                this.closeBudgetModal()
+            }
+            window.addEventListener('hashchange', this._onBudgetModalHashChange)
+        }
 
         const categoryBudgetsList = modal.querySelector(
             '#category-budgets-list'
@@ -1173,7 +1202,9 @@ export class BudgetManager {
 
         // 自動聚焦輸入框（若已有全局預算則不強搶焦點，方便直接點分類標籤）
         if (this.currentBudget <= 0) {
-            setTimeout(() => {
+            this._budgetFocusTimer = setTimeout(() => {
+                this._budgetFocusTimer = null
+                if (!modal.isConnected) return
                 const inputEl = modal.querySelector('#budget-input')
                 if (inputEl) inputEl.focus()
             }, 100)
@@ -1189,6 +1220,17 @@ export class BudgetManager {
     }
 
     closeBudgetModal() {
+        if (this._budgetFocusTimer) {
+            clearTimeout(this._budgetFocusTimer)
+            this._budgetFocusTimer = null
+        }
+        if (this._onBudgetModalHashChange && typeof window !== 'undefined') {
+            window.removeEventListener(
+                'hashchange',
+                this._onBudgetModalHashChange
+            )
+            this._onBudgetModalHashChange = null
+        }
         if (this._budgetSortable) {
             this._budgetSortable.destroy()
             this._budgetSortable = null

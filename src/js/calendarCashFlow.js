@@ -4,6 +4,8 @@ import {
     formatDateToString,
     closeModalWithAnimation,
     getSafeIconClass,
+    getSafeBgColorStyle,
+    roundMoney,
     calculateEffectiveRecordAmount,
     buildDebtLookupMaps,
     findDebtForRecord,
@@ -393,12 +395,11 @@ export class CalendarCashFlow {
             iconHTML = `<span class="size-8 flex items-center justify-center rounded-lg shrink-0 bg-purple-500 bg-opacity-20"><i class="fa-solid fa-scale-balanced text-sm text-purple-500"></i></span>`
         } else if (category) {
             displayName = category.name || r.category
-            // Sanitize color and icon to prevent XSS from custom categories
-            // Color: allow only safe CSS class patterns (letters, digits, hyphens, underscores)
-            const catColor = (category.color || 'bg-gray-400').replace(/[^a-zA-Z0-9_-]/g, '')
-            // Icon: #SEC04 統一白名單（原寬鬆字元過濾一律改走全站真相源）
+            // #SEC04 / #SEC05 統一白名單，同時支援 Tailwind class 與 hex 自訂色
+            const { className: catColorClass, style: catColorStyle } =
+                getSafeBgColorStyle(category.color, 'bg-gray-400')
             const catIcon = getSafeIconClass(category.icon, 'fa-solid fa-question')
-            iconHTML = `<span class="size-8 flex items-center justify-center rounded-lg shrink-0 ${catColor} bg-opacity-20"><i class="${catIcon} text-sm"></i></span>`
+            iconHTML = `<span class="size-8 flex items-center justify-center rounded-lg shrink-0 ${catColorClass} ${catColorStyle ? 'text-white' : 'bg-opacity-20'}" ${catColorStyle}><i class="${catIcon} text-sm"></i></span>`
         } else {
             // Fallback: no category found
             displayName = r.category
@@ -449,14 +450,27 @@ export class CalendarCashFlow {
         } else {
             recordsHTML = records
                 .map(r => {
-                    if (r.type === 'income') totalIncome += r.amount
-                    else totalExpense += r.amount
+                    // 排除帳戶間轉帳與帳務差額，並依有效金額計算當日淨收支
+                    if (
+                        r.category !== 'transfer' &&
+                        r.category !== 'balance_adjustment'
+                    ) {
+                        const effective = calculateEffectiveRecordAmount(
+                            r,
+                            this.debtMaps
+                        )
+                        if (r.type === 'income') {
+                            totalIncome = roundMoney(totalIncome + effective)
+                        } else {
+                            totalExpense = roundMoney(totalExpense + effective)
+                        }
+                    }
                     return this._buildRecordHTML(r)
                 })
                 .join('')
         }
 
-        const net = totalIncome - totalExpense
+        const net = roundMoney(totalIncome - totalExpense)
         const netDisplay = net === 0
             ? formatCurrency(0)
             : `${net >= 0 ? '+' : '-'}${formatCurrency(Math.abs(net))}`
@@ -488,7 +502,16 @@ export class CalendarCashFlow {
         const closeBtn = modalContainer.querySelector('#cal-modal-close')
         const card = modal?.querySelector('.animate-slide-up')
 
+        if (this._onEscape) {
+            document.removeEventListener('keydown', this._onEscape)
+            this._onEscape = null
+        }
+
         const closeModal = () => {
+            if (this._onEscape) {
+                document.removeEventListener('keydown', this._onEscape)
+                this._onEscape = null
+            }
             if (modal) closeModalWithAnimation(modal, card)
         }
 
@@ -496,9 +519,9 @@ export class CalendarCashFlow {
         const onEscape = (e) => {
             if (e.key === 'Escape') {
                 closeModal()
-                document.removeEventListener('keydown', onEscape)
             }
         }
+        this._onEscape = onEscape
         document.addEventListener('keydown', onEscape)
 
         if (closeBtn) closeBtn.addEventListener('click', closeModal)
@@ -520,6 +543,10 @@ export class CalendarCashFlow {
             this.container.querySelectorAll('.calendar-cell').forEach(cell => {
                 cell.removeEventListener('click', this._cellHandler)
             })
+        }
+        if (this._onEscape) {
+            document.removeEventListener('keydown', this._onEscape)
+            this._onEscape = null
         }
         const modal = this.container?.querySelector('#cal-details-modal')
         if (modal) modal.remove()

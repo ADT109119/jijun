@@ -296,14 +296,16 @@ export class AIService {
             }
 
             this.isLoaded = true;
-            this._markDownloaded(modelInfo.id);
+            // 直接寫入已下載與當前量化鍵，避免 setQuantization 偵測到切換又觸發 _ensureUnloaded 立即卸載剛載入的模型
             if (typeof window !== 'undefined') {
+                localStorage.setItem(`ai_model_downloaded_${modelInfo.id}`, 'true');
+                localStorage.setItem('ai_model_quantization', modelInfo.id);
                 localStorage.removeItem(`ai_model_update_available_${modelInfo.id}`);
                 localStorage.removeItem(`ai_model_remote_etag_${modelInfo.id}`);
             }
             return true;
         } catch (error) {
-            this.isLoaded = false;
+            await this._ensureUnloaded();
             console.error('AI 模型下載失敗:', error);
             throw error;
         }
@@ -394,7 +396,8 @@ export class AIService {
                 throw new Error('AI 模型尚未設定，請先到設定下載模型');
             }
             if (onProgress) onProgress({ loadedBytes: 0, totalBytes: 0, percent: 5 });
-            if (!this.wllama) {
+            // 若先前的 wllama 處於未載入完成之髒狀態，一律先釋放再重建，避免 Module is already initialized
+            if (!this.wllama || !this.isLoaded) {
                 await this._ensureUnloaded();
                 this.wllama = await this._createWllama();
             }
@@ -408,7 +411,7 @@ export class AIService {
             if (onProgress) onProgress({ loadedBytes: 0, totalBytes: 0, percent: 100 });
             return true;
         } catch (error) {
-            this.isLoaded = false;
+            await this._ensureUnloaded();
             console.error('AI 模型初始化失敗:', error);
             throw error;
         }
@@ -617,8 +620,9 @@ export class AIService {
         try {
             await this.initModel();
             this.lastErrorStage = '';
+            const safeUserText = stripProtocolTags(text).trim() || text.trim();
             const promptText = `<|im_start|>system\n${systemPrompt}<|im_end|>\n` +
-                `<|im_start|>user\n${text}<|im_end|>\n<|im_start|>assistant\n`;
+                `<|im_start|>user\n${safeUserText}<|im_end|>\n<|im_start|>assistant\n`;
             let responseText = '';
             try {
                 const isStreaming = typeof onToken === 'function';

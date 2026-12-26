@@ -295,12 +295,31 @@ export class ThemeManager {
         }
     }
 
+    // 同步原生 Android 狀態列圖示明暗（Capacitor 8 SystemBars：DARK=深色背景配白圖示，LIGHT=淺色背景配深圖示）
+    _syncNativeSystemBars(isDark) {
+        if (typeof window === 'undefined') return
+        try {
+            const systemBars = window.Capacitor?.Plugins?.SystemBars
+            if (systemBars && typeof systemBars.setStyle === 'function') {
+                const res = systemBars.setStyle({
+                    style: isDark ? 'DARK' : 'LIGHT',
+                })
+                if (res && typeof res.catch === 'function') {
+                    res.catch(() => {})
+                }
+            }
+        } catch (_) {
+            /* Web 或不支援環境忽略 */
+        }
+    }
+
     // 分派主題變更事件，讓活躍頁面同步更新狀態
     _dispatchThemeChange() {
+        const isDark =
+            typeof document !== 'undefined' &&
+            document.documentElement.classList.contains('dark')
+        this._syncNativeSystemBars(isDark)
         if (typeof window !== 'undefined' && window.dispatchEvent) {
-            const isDark =
-                typeof document !== 'undefined' &&
-                document.documentElement.classList.contains('dark')
             window.dispatchEvent(
                 new CustomEvent('themechange', {
                     detail: {
@@ -313,18 +332,24 @@ export class ThemeManager {
         }
     }
 
-    // Utility to convert hex to RGB triplet (e.g., "#334A52" -> "51 74 82")
+    // Utility to convert hex to RGB triplet (e.g., "#334A52" -> "51 74 82"，支援 3/4/6/8 碼 hex)
     hexToRgbTriplet(hex) {
         if (!hex || typeof hex !== 'string') {
             return null
         }
-        // Expand shorthand form (e.g. "03F") to full form (e.g. "0033FF")
-        const shorthandRegex = /^#?([a-f\d])([a-f\d])([a-f\d])$/i
-        hex = hex.replace(shorthandRegex, function (m, r, g, b) {
-            return r + r + g + g + b + b
-        })
+        const trimmed = hex.trim()
+        // Expand shorthand 3/4-digit form (#RGB / #RGBA) to 6-digit RGB
+        const shorthandMatch = /^#?([a-f\d])([a-f\d])([a-f\d])([a-f\d])?$/i.exec(
+            trimmed
+        )
+        const normalized = shorthandMatch
+            ? `${shorthandMatch[1]}${shorthandMatch[1]}${shorthandMatch[2]}${shorthandMatch[2]}${shorthandMatch[3]}${shorthandMatch[3]}`
+            : trimmed
 
-        const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex)
+        const result =
+            /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})(?:[a-f\d]{2})?$/i.exec(
+                normalized
+            )
         return result
             ? `${parseInt(result[1], 16)} ${parseInt(result[2], 16)} ${parseInt(result[3], 16)}`
             : null
@@ -357,7 +382,10 @@ export class ThemeManager {
                 if (rgbValue) {
                     cssText += `  --theme-${cssVarName}: ${rgbValue};\n`
                 } else {
-                    const sanitized = String(value).replace(/[;{}@<>]/g, '')
+                    const sanitized = String(value).replace(
+                        /[;{}@<>]|\/\*|\*\//g,
+                        ''
+                    )
                     cssText += `  --theme-${cssVarName}: ${sanitized};\n`
                 }
             }
@@ -380,7 +408,9 @@ export class ThemeManager {
                             theme.colors['wabi-surface'])
                     if (bg && bg.startsWith('#')) {
                         // 共用 hexToRgbArray 解析 (L-01)，避免重複 hex 解析邏輯
-                        const [r, g, b] = this.hexToRgbArray(bg) || []
+                        const rgb = this.hexToRgbArray(bg)
+                        if (!rgb) return false
+                        const [r, g, b] = rgb
                         const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
                         return luminance < 128
                     }
@@ -478,7 +508,7 @@ export class ThemeManager {
             svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
         }
 
-        // 嚴格 SVG 標籤白名單（阻斷 script, foreignObject, iframe, style, use, image 及 SMIL animate/set 等）
+        // 嚴格 SVG 標籤白名單（阻斷 script, foreignObject, iframe, style, use, image, a 及 SMIL animate/set 等）
         const ALLOWED_SVG_TAGS = new Set([
             'svg',
             'path',
@@ -496,11 +526,17 @@ export class ThemeManager {
             'title',
             'clippath',
             'mask',
-            'a',
         ])
 
         for (const el of Array.from(svg.querySelectorAll('*'))) {
-            if (!ALLOWED_SVG_TAGS.has(el.tagName.toLowerCase())) {
+            const tag = el.tagName.toLowerCase()
+            if (!ALLOWED_SVG_TAGS.has(tag)) {
+                // 移除 <a> 連結本身防止釣魚跳轉，但保留其內部合法繪圖子節點（如 <circle>、<path>）
+                if (tag === 'a' && el.parentNode) {
+                    while (el.firstChild) {
+                        el.parentNode.insertBefore(el.firstChild, el)
+                    }
+                }
                 el.remove()
             }
         }
@@ -527,6 +563,7 @@ export class ThemeManager {
                     (normalized.includes('javascript:') ||
                         normalized.includes('vbscript:') ||
                         normalized.includes('data:') ||
+                        normalized.includes('url(') ||
                         normalized.includes('expression(') ||
                         normalized.includes('@import'))
                 ) {
@@ -554,8 +591,34 @@ export class ThemeManager {
         return svg ? svg.outerHTML : null
     }
 
+    _isSafeReplacementImageSrc(src) {
+        if (typeof src !== 'string') return false
+        const trimmed = src.trim()
+        if (!trimmed) return false
+        if (trimmed.startsWith('//')) return false
+        if (
+            trimmed.startsWith('/') ||
+            trimmed.startsWith('./') ||
+            trimmed.startsWith('https://')
+        ) {
+            return true
+        }
+        return /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(
+            trimmed
+        )
+    }
+
     applyIconReplacements(iconsConfig) {
+        const FORBIDDEN_SELECTOR_RE = /(?:^|[\s,+~>])(?:html|head|body|script|style|meta|link|iframe|object|embed)(?:$|[\s.#[:>+~,])/i
         for (const [selector, replacementInfo] of Object.entries(iconsConfig)) {
+            if (
+                typeof selector !== 'string' ||
+                !selector.trim() ||
+                FORBIDDEN_SELECTOR_RE.test(selector)
+            ) {
+                console.warn(`Blocked unsafe icon replacement selector "${selector}"`)
+                continue
+            }
             let elements
             try {
                 elements = document.querySelectorAll(selector)
@@ -584,8 +647,14 @@ export class ThemeManager {
                 // Create replacement
                 let replacementNode
                 if (replacementInfo.type === 'image') {
+                    if (!this._isSafeReplacementImageSrc(replacementInfo.src)) {
+                        console.warn(
+                            `Blocked unsafe icon image src: "${replacementInfo.src}"`
+                        )
+                        return
+                    }
                     replacementNode = document.createElement('img')
-                    replacementNode.src = replacementInfo.src
+                    replacementNode.src = replacementInfo.src.trim()
                     replacementNode.className = `theme-icon-replacement ${replacementInfo.className || ''}`
                     if (replacementInfo.width)
                         replacementNode.style.width = replacementInfo.width

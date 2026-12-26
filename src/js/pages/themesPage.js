@@ -258,7 +258,11 @@ export class ThemesPage {
                 btn.innerHTML =
                     '<i class="fa-solid fa-spinner fa-spin mr-1"></i>更新中'
                 try {
-                    const response = await fetch(getStoreUrl(btn.dataset.url))
+                    const themeFile = btn.dataset.url || ''
+                    if (!/^(?:\/)?themes\/[a-zA-Z0-9._-]+\.json$/.test(themeFile)) {
+                        throw new Error('無效的主題檔案路徑')
+                    }
+                    const response = await fetch(getStoreUrl(themeFile))
                     if (!response.ok) throw new Error('fetch failed')
                     const themeData = await response.json()
                     await this.app.dataService.installTheme(themeData)

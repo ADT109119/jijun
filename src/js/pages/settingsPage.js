@@ -252,6 +252,16 @@ export class SettingsPage {
                             ${this.createSettingItem('fa-solid fa-mobile-screen-button', '安裝為應用程式', 'install-pwa-btn')}
                         </div>
                         ${this.createSettingItem('fa-solid fa-shield-halved', '隱私權政策', 'privacy-btn')}
+                        ${
+                            this.app.rewardService?.isPrivacyOptionsRequired?.()
+                                ? this.createSettingItem(
+                                      'fa-solid fa-user-shield',
+                                      '廣告隱私權同意設定',
+                                      'ad-privacy-options-btn',
+                                      '檢視或調整個人化廣告隱私偏好'
+                                  )
+                                : ''
+                        }
                         ${this.createSettingItem('fa-solid fa-scale-balanced', '授權條款', 'license-btn')}
                         <a id="github-repo-link" href="https://github.com/ADT109119/jijun" target="_blank" rel="noopener noreferrer" class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between hover:bg-wabi-bg/50">
                             <div class="flex items-center gap-4">
@@ -272,7 +282,11 @@ export class SettingsPage {
                         <div id="version-info" class="px-4 py-3 text-xs text-center text-wabi-text-secondary"></div>
                     </div>
 
-                    <!-- 7. 贊助作者 -->
+                    <!-- 7. 贊助作者（Android Play 商店版隱藏外部贊助連結以符合 Google Play 付款政策） -->
+                    ${
+                        isAndroidApk
+                            ? ''
+                            : `
                     <div class="bg-wabi-surface rounded-xl overflow-hidden shadow-sm">
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">贊助作者</h3>
                         <a href="https://buymeacoffee.com/thewalkingfish" target="_blank" rel="noopener noreferrer" class="w-full flex items-center gap-4 bg-transparent px-4 min-h-14 justify-between hover:bg-wabi-bg/50">
@@ -287,6 +301,8 @@ export class SettingsPage {
                             </div>
                         </a>
                     </div>
+                    `
+                    }
 
                     <!-- Banner Ad（AD_FREE build 不渲染） -->
                     ${
@@ -306,6 +322,16 @@ export class SettingsPage {
         if (preferencesBtn) {
             preferencesBtn.addEventListener('click', () => {
                 window.location.hash = '#preferences'
+            })
+        }
+
+        const adPrivacyBtn = document.getElementById('ad-privacy-options-btn')
+        if (adPrivacyBtn) {
+            adPrivacyBtn.addEventListener('click', async () => {
+                const ok = await this.app.rewardService?.showPrivacyOptionsForm?.()
+                if (!ok) {
+                    showToast('目前無法開啟廣告隱私設定，請稍後再試', 'info')
+                }
             })
         }
 
@@ -555,17 +581,42 @@ export class SettingsPage {
             versionInfo.textContent = `版本 v${latestVersion.version}`
         }
 
-        // GitHub Star 數量 (透過 GitHub API 動態取得)
+        // GitHub Star 數量 (透過 GitHub API 動態取得，sessionStorage 快取 30 分鐘避免每次進設定頁重複外撥)
         const starCount = document.getElementById('star-count')
         if (starCount) {
-            fetch('https://api.github.com/repos/ADT109119/jijun')
-                .then(res => res.json())
-                .then(data => {
-                    starCount.textContent = data.stargazers_count || 0
-                })
-                .catch(() => {
-                    starCount.textContent = ''
-                })
+            let cachedStars = null
+            try {
+                const raw = sessionStorage.getItem('jijun_github_stars_cache')
+                if (raw) {
+                    const parsed = JSON.parse(raw)
+                    if (
+                        parsed &&
+                        typeof parsed.count === 'number' &&
+                        Date.now() - (parsed.ts || 0) < 30 * 60 * 1000
+                    ) {
+                        cachedStars = parsed.count
+                    }
+                }
+            } catch (_) {}
+            if (cachedStars !== null) {
+                starCount.textContent = cachedStars
+            } else {
+                fetch('https://api.github.com/repos/ADT109119/jijun')
+                    .then(res => res.json())
+                    .then(data => {
+                        const count = data.stargazers_count || 0
+                        starCount.textContent = count
+                        try {
+                            sessionStorage.setItem(
+                                'jijun_github_stars_cache',
+                                JSON.stringify({ count, ts: Date.now() })
+                            )
+                        } catch (_) {}
+                    })
+                    .catch(() => {
+                        starCount.textContent = ''
+                    })
+            }
         }
 
         // 外觀模式快速切換 (跟隨系統 / 淺色 / 深色)
@@ -972,6 +1023,7 @@ export class SettingsPage {
             </div>
         `
 
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
 
         const closeModal = () =>
@@ -1130,8 +1182,11 @@ export class SettingsPage {
                     <!-- 選項 3：刪除雲端備份與同步資料 -->
                     <div class="p-4 bg-wabi-surface border border-wabi-border rounded-xl space-y-2.5 ${isCloudSignedIn ? '' : 'opacity-65'}">
                         <div class="flex items-start gap-3">
-                            <div class="size-9 rounded-lg bg-wabi-primary/10 text-wabi-primary flex items-center justify-center shrink-0 mt-0.5">
-                                <i class="fa-solid fa-cloud-slash"></i>
+                            <div class="relative size-9 rounded-lg bg-wabi-primary/10 text-wabi-primary flex items-center justify-center shrink-0 mt-0.5">
+                                <i class="fa-solid fa-cloud" aria-hidden="true"></i>
+                                <span class="absolute -bottom-0.5 -right-0.5 size-4 rounded-full bg-wabi-expense text-white ring-2 ring-wabi-surface flex items-center justify-center" aria-hidden="true">
+                                    <i class="fa-solid fa-xmark text-[9px]"></i>
+                                </span>
                             </div>
                             <div class="flex-1 min-w-0">
                                 <p class="font-bold text-sm text-wabi-text-primary">刪除雲端備份與同步資料</p>
@@ -1172,12 +1227,16 @@ export class SettingsPage {
             </div>
         `
 
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
 
         const onEscape = e => {
             if (e.key === 'Escape') closeModal()
         }
         document.addEventListener('keydown', onEscape)
+        modal._routeCleanup = () => {
+            document.removeEventListener('keydown', onEscape)
+        }
 
         const closeModal = onComplete => {
             document.removeEventListener('keydown', onEscape)
@@ -1375,6 +1434,7 @@ export class SettingsPage {
         document.getElementById('typed-danger-confirm-modal')?.remove()
         const modal = document.createElement('div')
         modal.id = 'typed-danger-confirm-modal'
+        modal.setAttribute('data-route-modal', 'true')
         modal.className =
             'fixed inset-0 bg-black/60 backdrop-blur-[2px] z-[70] flex items-center justify-center p-4 animate-fade-in'
         modal.setAttribute('role', 'dialog')
@@ -1453,6 +1513,17 @@ export class SettingsPage {
 
         if (registration.waiting) {
             this.showUpdateAvailable(registration)
+        } else if (registration.installing) {
+            const installingWorker = registration.installing
+            showToast('發現新版本，正在背景下載...', 'info')
+            installingWorker.addEventListener('statechange', () => {
+                if (
+                    installingWorker.state === 'installed' &&
+                    navigator.serviceWorker.controller
+                ) {
+                    this.showUpdateAvailable(registration)
+                }
+            })
         } else {
             showToast('已是最新版本！', 'success')
         }
@@ -1658,6 +1729,7 @@ export class SettingsPage {
         }
 
         const modal = document.createElement('div')
+        modal.setAttribute('data-route-modal', 'true')
         modal.className = 'fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in'
         modal.innerHTML = `
             <div class="bg-wabi-surface rounded-3xl p-6 max-w-md w-full border border-wabi-border shadow-2xl space-y-5 relative animate-modal-pop">
@@ -1959,6 +2031,17 @@ export class SettingsPage {
         if (this._themeChangeListener) {
             window.removeEventListener('themechange', this._themeChangeListener)
             this._themeChangeListener = null
+        }
+        for (const id of [
+            'export-options-modal',
+            'delete-data-modal',
+            'typed-danger-confirm-modal',
+        ]) {
+            const el = document.getElementById(id)
+            if (el) {
+                el._routeCleanup?.()
+                el.remove()
+            }
         }
         // 離開設定頁時銷毀底部原生廣告，確保不殘留於其他頁面
         this.app.rewardService?.destroySettingsNativeAd?.().catch?.(() => {})

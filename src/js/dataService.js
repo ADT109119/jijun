@@ -487,6 +487,18 @@ class DataService {
                     this.db = await Promise.race([openPromise, blockedPromise])
                 } catch (e) {
                     this.db = null
+                    // 若由 blockedPromise 搶先 reject，待 openPromise 稍後解決時主動關閉連線避免資源洩漏
+                    Promise.resolve(openPromise)
+                        .then(lateDb => {
+                            if (
+                                lateDb &&
+                                lateDb !== this.db &&
+                                typeof lateDb.close === 'function'
+                            ) {
+                                lateDb.close()
+                            }
+                        })
+                        .catch(() => {})
                     throw e
                 }
 
@@ -603,22 +615,20 @@ class DataService {
      */
     async _runUpgrade(db, oldVersion, newVersion, transaction) {
         try {
-            // Schema version 1
-            if (oldVersion < 1) {
-                if (!db.objectStoreNames.contains('records')) {
-                    const recordStore = db.createObjectStore('records', {
-                        keyPath: 'id',
-                        autoIncrement: true,
-                    })
-                    recordStore.createIndex('date', 'date')
-                    recordStore.createIndex('type', 'type')
-                    recordStore.createIndex('category', 'category')
-                }
-                if (!db.objectStoreNames.contains('settings')) {
-                    db.createObjectStore('settings', {
-                        keyPath: 'key',
-                    })
-                }
+            // Schema version 1（無條件自癒核心 store，避免舊版 SW 誤建空白 v1 DB 後升級漏建核心表）
+            if (!db.objectStoreNames.contains('records')) {
+                const recordStore = db.createObjectStore('records', {
+                    keyPath: 'id',
+                    autoIncrement: true,
+                })
+                recordStore.createIndex('date', 'date')
+                recordStore.createIndex('type', 'type')
+                recordStore.createIndex('category', 'category')
+            }
+            if (!db.objectStoreNames.contains('settings')) {
+                db.createObjectStore('settings', {
+                    keyPath: 'key',
+                })
             }
             // Schema version 2
             if (oldVersion < 2) {
@@ -1049,6 +1059,14 @@ class DataService {
                 )
             } catch (e2) {
                 // sessionStorage 不可用時忽略
+            }
+            // 若最核心的 records / settings store 皆未建立，絕不允許提交成殘缺的空 v15 DB
+            if (
+                db?.objectStoreNames &&
+                (!db.objectStoreNames.contains('records') ||
+                    !db.objectStoreNames.contains('settings'))
+            ) {
+                throw e
             }
         }
     }
@@ -1564,9 +1582,14 @@ class DataService {
                 if (recordData.groupId) {
                     await this.recalculateGroupState(recordData.groupId)
                 }
-                if (recordData.type === 'debt_repayment' || (recordData.category && recordData.category.includes('還款'))) {
+                if (
+                    recordData.category === 'debt_repayment' ||
+                    isCardFeePaymentRecord(recordData) ||
+                    (recordData.category &&
+                        recordData.category.includes('還款'))
+                ) {
                     try {
-                        await this.autoPayCreditStatements()
+                        await this.updateCreditStatementsStatus()
                     } catch (_) {}
                 }
             }
@@ -2307,6 +2330,15 @@ class DataService {
             }
             const files = await this._exportFilesAsDataUrls()
 
+            let minRecordTs = null
+            let maxRecordTs = null
+            for (const r of records) {
+                const ts = new Date(r.date).getTime()
+                if (!Number.isFinite(ts)) continue
+                if (minRecordTs === null || ts < minRecordTs) minRecordTs = ts
+                if (maxRecordTs === null || ts > maxRecordTs) maxRecordTs = ts
+            }
+
             const exportData = {
                 version: '2.3.0',
                 exportDate: new Date().toISOString(),
@@ -2335,22 +2367,8 @@ class DataService {
                     totalDebts: debts.length,
                     totalLedgers: ledgers.length,
                     dateRange: {
-                        start:
-                            records.length > 0
-                                ? Math.min(
-                                      ...records.map(r =>
-                                          new Date(r.date).getTime()
-                                      )
-                                  )
-                                : null,
-                        end:
-                            records.length > 0
-                                ? Math.max(
-                                      ...records.map(r =>
-                                          new Date(r.date).getTime()
-                                      )
-                                  )
-                                : null,
+                        start: minRecordTs,
+                        end: maxRecordTs,
                     },
                 },
             }
@@ -2405,6 +2423,42 @@ class DataService {
                             }
                             if (onProgress) onProgress(15, '正在解析資料格式...')
                             const data = safeJsonParse(event.target.result)
+
+                            // P0-5：清庫前嚴格驗證備份檔結構，拒絕任意無關 JSON（如 {}、設定檔或陣列）誤清空全庫
+                            const hasLegacyYearStructure =
+                                data &&
+                                typeof data === 'object' &&
+                                !Array.isArray(data) &&
+                                Object.keys(data).some(
+                                    k =>
+                                        /^\d{4}$/.test(k) &&
+                                        data[k] &&
+                                        typeof data[k] === 'object' &&
+                                        Object.values(data[k]).some(
+                                            m =>
+                                                m &&
+                                                typeof m === 'object' &&
+                                                Object.values(m).some(
+                                                    d =>
+                                                        d &&
+                                                        typeof d === 'object' &&
+                                                        (d.OutType || d.InType)
+                                                )
+                                        )
+                                )
+                            const isValidBackupPayload =
+                                data &&
+                                typeof data === 'object' &&
+                                !Array.isArray(data) &&
+                                (data.version !== undefined ||
+                                    Array.isArray(data.records) ||
+                                    Array.isArray(data.ledgers) ||
+                                    Array.isArray(data.accounts) ||
+                                    Array.isArray(data.debts) ||
+                                    hasLegacyYearStructure)
+                            if (!isValidBackupPayload) {
+                                throw new Error('檔案格式錯誤或損壞')
+                            }
 
                             // 確認是否要覆蓋現有資料（呼叫端已確認時可透過 skipConfirm 跳過）
                             if (
@@ -2686,9 +2740,24 @@ class DataService {
                                 console.warn('Silenced error:', e)
                             }
                         }
-                        for (const ledger of data.ledgers) {
+                        // 維持預設個人帳本 id === 1 不變量：優先將原 id === 1（或第一個個人帳本）
+                        // 以 put 寫入 id: 1，避免 AUTOINCREMENT 漂移造成系統失去 id === 1 主帳本
+                        const primaryLedgerIndex = (() => {
+                            const idxById = data.ledgers.findIndex(
+                                l => l && l.id === 1 && !l.isShared
+                            )
+                            if (idxById !== -1) return idxById
+                            const idxPersonal = data.ledgers.findIndex(
+                                l => l && !l.isShared
+                            )
+                            return idxPersonal !== -1 ? idxPersonal : 0
+                        })()
+
+                        for (let i = 0; i < data.ledgers.length; i++) {
+                            const ledger = data.ledgers[i]
+                            if (!ledger || typeof ledger !== 'object') continue
                             const oldId = ledger.id
-                            const { id, ...ledgerData } = ledger
+                            const { id: _oldId, ...ledgerData } = ledger
                             // Ensure UUID for avoid PK collision in sync
                             if (!ledgerData.uuid)
                                 ledgerData.uuid = this.generateUUID()
@@ -2696,7 +2765,13 @@ class DataService {
                                 'ledgers',
                                 'readwrite'
                             )
-                            const newId = await tx.store.add(ledgerData)
+                            let newId
+                            if (i === primaryLedgerIndex) {
+                                await tx.store.put({ ...ledgerData, id: 1 })
+                                newId = 1
+                            } else {
+                                newId = await tx.store.add(ledgerData)
+                            }
                             await tx.done
                             oldLedgerIdToNewIdMap.set(oldId, newId)
                         }
@@ -2848,6 +2923,14 @@ class DataService {
                                         oldLedgerIdToNewIdMap.get(lId)
                                     newKey = `budget_settings_${mappedId}`
                                     suffix = `_${mappedId}`
+                                } else if (
+                                    !isNaN(lId) &&
+                                    oldLedgerIdToNewIdMap.size === 0 &&
+                                    (lId === 1 || lId === this.activeLedgerId)
+                                ) {
+                                    const mappedId = this.activeLedgerId || 1
+                                    newKey = `budget_settings_${mappedId}`
+                                    suffix = `_${mappedId}`
                                 } else {
                                     // #BUDGET-KEY-M10：帳本 id 解析失敗或未被匯入映射
                                     // → 該鍵是孤兒／外部帳本遺留。若照原 key 寫入，
@@ -2965,6 +3048,7 @@ class DataService {
                     // 4. 匯入帳戶並建立 ID Map（含同帳本同名帳戶分組去重與關聯優先綁定）
                     if (onProgress) onProgress(55, '正在匯入帳戶資料...')
                     const oldAccountIdToNewIdMap = new Map()
+                    const importedCardAutoPayRefs = new Map()
                     if (
                         advancedModeEnabled &&
                         data.accounts &&
@@ -3024,6 +3108,10 @@ class DataService {
                             const primaryAccount = group[0]
                             const { id: _oldPrimaryId, ...primaryData } =
                                 primaryAccount
+                            const origAutoPayId =
+                                primaryAccount.autoPayAccountId ?? null
+                            const origAutoPayUuid =
+                                primaryAccount.autoPayAccountUuid ?? null
                             primaryData.ledgerId = getMappedLedgerId(
                                 primaryData.ledgerId
                             )
@@ -3042,6 +3130,15 @@ class DataService {
                                 primaryData,
                                 true
                             )
+                            if (
+                                primaryData.type === 'credit_card' &&
+                                (origAutoPayId != null || origAutoPayUuid)
+                            ) {
+                                importedCardAutoPayRefs.set(newId, {
+                                    autoPayAccountId: origAutoPayId,
+                                    autoPayAccountUuid: origAutoPayUuid,
+                                })
+                            }
 
                             for (const acc of group) {
                                 oldAccountIdToNewIdMap.set(acc.id, newId)
@@ -3051,10 +3148,22 @@ class DataService {
                         // 4.1 重新對齊信用卡自動扣款帳戶 (autoPayAccountId / autoPayAccountUuid，#AUTOPAY-INT 嚴格驗證引用完整性)
                         const allImportedAccounts = await this.getAccounts({ allLedgers: true })
                         for (const acc of allImportedAccounts) {
-                            if (acc.type === 'credit_card' && (acc.autoPayAccountId || acc.autoPayAccountUuid)) {
+                            const origRef = importedCardAutoPayRefs.get(acc.id)
+                            const rawAutoPayId =
+                                origRef?.autoPayAccountId ??
+                                acc.autoPayAccountId ??
+                                null
+                            const rawAutoPayUuid =
+                                origRef?.autoPayAccountUuid ??
+                                acc.autoPayAccountUuid ??
+                                null
+                            if (
+                                acc.type === 'credit_card' &&
+                                (rawAutoPayId || rawAutoPayUuid)
+                            ) {
                                 let candidateDebit = null
-                                const mappedId = acc.autoPayAccountId
-                                    ? oldAccountIdToNewIdMap.get(acc.autoPayAccountId)
+                                const mappedId = rawAutoPayId
+                                    ? oldAccountIdToNewIdMap.get(rawAutoPayId)
                                     : null
                                 if (mappedId) {
                                     const byMapped = allImportedAccounts.find(a => a.id === mappedId)
@@ -3062,17 +3171,17 @@ class DataService {
                                         candidateDebit = byMapped
                                     }
                                 }
-                                if (!candidateDebit && acc.autoPayAccountUuid) {
+                                if (!candidateDebit && rawAutoPayUuid) {
                                     const byUuid = allImportedAccounts.find(
-                                        a => a.uuid === acc.autoPayAccountUuid
+                                        a => a.uuid === rawAutoPayUuid
                                     )
                                     if (isValidAutoPayDebitAccount(byUuid, acc)) {
                                         candidateDebit = byUuid
                                     }
                                 }
-                                if (!candidateDebit && acc.autoPayAccountId && Array.isArray(data.accounts)) {
+                                if (!candidateDebit && rawAutoPayId && Array.isArray(data.accounts)) {
                                     // Fallback: 舊版無 UUID 備份，依原始帳戶名稱在同帳本下比對
-                                    const oldAcc = data.accounts.find(a => a.id === acc.autoPayAccountId)
+                                    const oldAcc = data.accounts.find(a => a.id === rawAutoPayId)
                                     if (oldAcc && oldAcc.name) {
                                         const normOldName = oldAcc.name.trim().toLowerCase()
                                         const byName = allImportedAccounts.find(
@@ -3292,22 +3401,32 @@ class DataService {
                                 debtData.ledgerId
                             )
 
-                            // Update contactId
-                            if (debtData.contactId) {
-                                debtData.contactId = oldContactIdToNewIdMap.get(
+                            // Update contactId（查無對應則置 null，不殘留舊整數外鍵）
+                            if (
+                                debtData.contactId !== undefined &&
+                                debtData.contactId !== null
+                            ) {
+                                debtData.contactId = oldContactIdToNewIdMap.has(
                                     debtData.contactId
                                 )
+                                    ? oldContactIdToNewIdMap.get(
+                                          debtData.contactId
+                                      )
+                                    : null
                             }
 
-                            // Update accountId（補齊欠款關聯帳戶 ID 重映射）
+                            // Update accountId（補齊欠款關聯帳戶 ID 重映射；查無對應則置 null）
                             if (
                                 debtData.accountId !== undefined &&
-                                debtData.accountId !== null &&
-                                oldAccountIdToNewIdMap.has(debtData.accountId)
+                                debtData.accountId !== null
                             ) {
-                                debtData.accountId = oldAccountIdToNewIdMap.get(
+                                debtData.accountId = oldAccountIdToNewIdMap.has(
                                     debtData.accountId
                                 )
+                                    ? oldAccountIdToNewIdMap.get(
+                                          debtData.accountId
+                                      )
+                                    : null
                             }
 
                             // Fix missing amount fields (e.g. from legacy data)
@@ -3365,41 +3484,39 @@ class DataService {
                         data.amortizations &&
                         Array.isArray(data.amortizations)
                     ) {
-                        try {
-                            const txAmort = this.db.transaction(
-                                'amortizations',
-                                'readwrite'
+                        const txAmort = this.db.transaction(
+                            'amortizations',
+                            'readwrite'
+                        )
+                        for (const am of data.amortizations) {
+                            const oldAmortId = am.id
+                            const { id: _oldAmortId, ...amData } = am
+                            if (!amData.uuid)
+                                amData.uuid = this.generateUUID()
+                            amData.ledgerId = getMappedLedgerId(
+                                amData.ledgerId
                             )
-                            for (const am of data.amortizations) {
-                                const oldAmortId = am.id
-                                const { id, ...amData } = am
-                                if (!amData.uuid)
-                                    amData.uuid = this.generateUUID()
-                                amData.ledgerId = getMappedLedgerId(
-                                    amData.ledgerId
+                            if (
+                                amData.accountId !== undefined &&
+                                amData.accountId !== null
+                            ) {
+                                amData.accountId = oldAccountIdToNewIdMap.has(
+                                    amData.accountId
                                 )
-                                if (
-                                    amData.accountId !== undefined &&
-                                    oldAccountIdToNewIdMap.has(amData.accountId)
-                                ) {
-                                    amData.accountId =
-                                        oldAccountIdToNewIdMap.get(
-                                            amData.accountId
-                                        )
-                                }
-                                const newAmortId =
-                                    await txAmort.store.add(amData)
-                                if (oldAmortId !== undefined && oldAmortId !== null) {
-                                    oldAmortIdToNewIdMap.set(
-                                        oldAmortId,
-                                        newAmortId
-                                    )
-                                }
+                                    ? oldAccountIdToNewIdMap.get(
+                                          amData.accountId
+                                      )
+                                    : null
                             }
-                            await txAmort.done
-                        } catch (e) {
-                            console.warn('匯入攤提資料時發生錯誤:', e)
+                            const newAmortId = await txAmort.store.add(amData)
+                            if (
+                                oldAmortId !== undefined &&
+                                oldAmortId !== null
+                            ) {
+                                oldAmortIdToNewIdMap.set(oldAmortId, newAmortId)
+                            }
                         }
+                        await txAmort.done
                     }
 
                     // 7. 匯入紀錄
@@ -3437,41 +3554,57 @@ class DataService {
                         // Update accountId
                         if (
                             advancedModeEnabled &&
-                            recordData.accountId !== undefined
+                            recordData.accountId !== undefined &&
+                            recordData.accountId !== null
                         ) {
-                            recordData.accountId = oldAccountIdToNewIdMap.get(
+                            recordData.accountId = oldAccountIdToNewIdMap.has(
                                 recordData.accountId
                             )
+                                ? oldAccountIdToNewIdMap.get(
+                                      recordData.accountId
+                                  )
+                                : null
                         }
 
                         // Update debtId
-                        if (recordData.debtId) {
-                            recordData.debtId = oldDebtIdToNewIdMap.get(
+                        if (
+                            recordData.debtId !== undefined &&
+                            recordData.debtId !== null
+                        ) {
+                            recordData.debtId = oldDebtIdToNewIdMap.has(
                                 recordData.debtId
                             )
+                                ? oldDebtIdToNewIdMap.get(recordData.debtId)
+                                : null
                         }
 
-                        // Update contactId（補齊紀錄關聯聯絡人 ID 重映射）
+                        // Update contactId（補齊紀錄關聯聯絡人 ID 重映射；查無對應則置 null）
                         if (
                             recordData.contactId !== undefined &&
-                            recordData.contactId !== null &&
-                            oldContactIdToNewIdMap.has(recordData.contactId)
+                            recordData.contactId !== null
                         ) {
-                            recordData.contactId = oldContactIdToNewIdMap.get(
+                            recordData.contactId = oldContactIdToNewIdMap.has(
                                 recordData.contactId
                             )
+                                ? oldContactIdToNewIdMap.get(
+                                      recordData.contactId
+                                  )
+                                : null
                         }
 
-                        // Update amortizationId（補齊分期／攤提計畫 ID 重映射）
+                        // Update amortizationId（補齊分期／攤提計畫 ID 重映射；查無對應則置 null）
                         if (
                             recordData.amortizationId !== undefined &&
-                            recordData.amortizationId !== null &&
-                            oldAmortIdToNewIdMap.has(recordData.amortizationId)
+                            recordData.amortizationId !== null
                         ) {
                             recordData.amortizationId =
-                                oldAmortIdToNewIdMap.get(
+                                oldAmortIdToNewIdMap.has(
                                     recordData.amortizationId
                                 )
+                                    ? oldAmortIdToNewIdMap.get(
+                                          recordData.amortizationId
+                                      )
+                                    : null
                         }
 
                         // Add timestamp if missing or use existing, ensure new ID generation
@@ -3507,40 +3640,38 @@ class DataService {
                             if (debt) {
                                 let changed = false
 
-                                // Link creation record
+                                // Link creation record（查無對應則清除舊整數外鍵）
                                 if (item.oldData.recordId) {
                                     const newRecId = oldRecordIdToNewIdMap.get(
                                         item.oldData.recordId
                                     )
-                                    if (newRecId) {
-                                        debt.recordId = newRecId
-                                        changed = true
-                                    }
+                                    debt.recordId = newRecId ?? null
+                                    changed = true
                                 }
 
-                                // Link payment records
+                                // Link payment records（查無對應則清除舊整數外鍵）
                                 if (
                                     debt.payments &&
                                     Array.isArray(debt.payments)
                                 ) {
+                                    let paymentsChanged = false
                                     const newPayments = debt.payments.map(p => {
-                                        if (p.recordId) {
+                                        if (p && p.recordId) {
                                             const newRecId =
                                                 oldRecordIdToNewIdMap.get(
                                                     p.recordId
                                                 )
-                                            if (newRecId) {
-                                                changed = true
-                                                return {
-                                                    ...p,
-                                                    recordId: newRecId,
-                                                }
+                                            paymentsChanged = true
+                                            return {
+                                                ...p,
+                                                recordId: newRecId ?? null,
                                             }
                                         }
                                         return p
                                     })
-                                    if (changed) {
+                                    if (paymentsChanged) {
                                         debt.payments = newPayments
+                                        changed = true
                                     }
                                 }
 
@@ -3569,11 +3700,15 @@ class DataService {
 
                             if (
                                 rtData.accountId !== undefined &&
-                                oldAccountIdToNewIdMap.has(rtData.accountId)
+                                rtData.accountId !== null
                             ) {
-                                rtData.accountId = oldAccountIdToNewIdMap.get(
+                                rtData.accountId = oldAccountIdToNewIdMap.has(
                                     rtData.accountId
                                 )
+                                    ? oldAccountIdToNewIdMap.get(
+                                          rtData.accountId
+                                      )
+                                    : null
                             }
                             await txRecur.store.add(rtData)
                         }
@@ -3717,35 +3852,33 @@ class DataService {
                         data.credit_statements &&
                         Array.isArray(data.credit_statements)
                     ) {
-                        try {
-                            const txStmt = this.db.transaction(
-                                'credit_statements',
-                                'readwrite'
+                        const txStmt = this.db.transaction(
+                            'credit_statements',
+                            'readwrite'
+                        )
+                        for (const stmt of data.credit_statements) {
+                            const { id: _oldStmtId, ...stmtData } = stmt
+                            if (!stmtData.uuid)
+                                stmtData.uuid = this.generateUUID()
+                            stmtData.ledgerId = getMappedLedgerId(
+                                stmtData.ledgerId
                             )
-                            for (const stmt of data.credit_statements) {
-                                const { id, ...stmtData } = stmt
-                                if (!stmtData.uuid)
-                                    stmtData.uuid = this.generateUUID()
-                                stmtData.ledgerId = getMappedLedgerId(
-                                    stmtData.ledgerId
-                                )
-                                if (
-                                    stmtData.accountId !== undefined &&
+                            if (
+                                stmtData.accountId !== undefined &&
+                                stmtData.accountId !== null
+                            ) {
+                                stmtData.accountId =
                                     oldAccountIdToNewIdMap.has(
                                         stmtData.accountId
                                     )
-                                ) {
-                                    stmtData.accountId =
-                                        oldAccountIdToNewIdMap.get(
-                                            stmtData.accountId
-                                        )
-                                }
-                                await txStmt.store.add(stmtData)
+                                        ? oldAccountIdToNewIdMap.get(
+                                              stmtData.accountId
+                                          )
+                                        : null
                             }
-                            await txStmt.done
-                        } catch (e) {
-                            console.warn('匯入信用卡帳單資料時發生錯誤:', e)
+                            await txStmt.store.add(stmtData)
                         }
+                        await txStmt.done
                     }
 
                     // 執行一次全域帳戶與聯絡人去重整合，確保歷史舊備份或邊界狀態中的同名帳戶/聯絡人乾淨合併
@@ -3779,8 +3912,14 @@ class DataService {
     /** 將所有 store 資料序列化為 JSON 物件 */
     async _exportFullBackup() {
         if (this.useLocalStorage) {
+            const lsSnapshot = {}
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i)
+                if (k) lsSnapshot[k] = localStorage.getItem(k)
+            }
             return {
-                localStorage: { ...localStorage },
+                localStorage: lsSnapshot,
+                activeLedgerId: this.activeLedgerId,
                 ledgers: [],
                 records: [],
                 accounts: [],
@@ -3789,9 +3928,10 @@ class DataService {
                 recurring_transactions: [],
                 amortizations: [],
                 credit_statements: [],
+                sync_log: [],
             }
         }
-        const backup = {}
+        const backup = { activeLedgerId: this.activeLedgerId }
         const stores = [
             'ledgers',
             'records',
@@ -3803,6 +3943,7 @@ class DataService {
             'credit_statements',
             'groupMeta',
             'files',
+            'sync_log',
             // settings store 必須納入快照：預算設定（budget_settings*，
             // 含 excludedBudgetCategories「忽略的類別」）、分類設定、
             // 功能開關等都存在這裡。舊版快照漏掉 settings → 匯入失敗
@@ -3841,22 +3982,38 @@ class DataService {
     /** 從備份快照還原所有 store */
     async _restoreFromBackup(backup) {
         if (this.useLocalStorage) {
-            // Clear and restore localStorage
+            // Clear and restore localStorage（含 records 與 easy_accounting_*）
             const keysToRemove = []
             for (let i = 0; i < localStorage.length; i++) {
                 const key = localStorage.key(i)
-                if (key.startsWith('easy_accounting_')) {
+                if (
+                    key &&
+                    (key === 'records' || key.startsWith('easy_accounting_'))
+                ) {
                     keysToRemove.push(key)
                 }
             }
             for (const key of keysToRemove) {
                 localStorage.removeItem(key)
             }
+            if (backup.localStorage && typeof backup.localStorage === 'object') {
+                for (const [key, val] of Object.entries(backup.localStorage)) {
+                    if (
+                        key === 'records' ||
+                        key.startsWith('easy_accounting_')
+                    ) {
+                        localStorage.setItem(key, val)
+                    }
+                }
+            }
             // Restore settings
             if (backup._settings) {
                 for (const [key, val] of Object.entries(backup._settings)) {
                     localStorage.setItem(key, val)
                 }
+            }
+            if (backup.activeLedgerId) {
+                this.setActiveLedger(backup.activeLedgerId)
             }
             return
         }
@@ -3872,6 +4029,7 @@ class DataService {
             'ledgers',
             'groupMeta',
             'files',
+            'sync_log',
             // settings store：與 _exportFullBackup 對應，還原匯入前
             // 的預算/分類/功能開關設定（keyPath='key'，put 保留原 key）。
             'settings',
@@ -3912,6 +4070,9 @@ class DataService {
             for (const [key, val] of Object.entries(backup._settings)) {
                 localStorage.setItem(key, val)
             }
+        }
+        if (backup.activeLedgerId) {
+            this.setActiveLedger(backup.activeLedgerId)
         }
     }
 
@@ -4185,6 +4346,11 @@ class DataService {
                         localStorage.removeItem(k)
                     } catch (_) {}
                 }
+                if (typeof this.db?.clearKvBackup === 'function') {
+                    await this.db.clearKvBackup(keysToRemove)
+                }
+            } else if (typeof this.db?.clearKvBackup === 'function') {
+                await this.db.clearKvBackup()
             }
 
             this._maxSyncLogTimestamp = 0
@@ -4314,6 +4480,14 @@ class DataService {
                         syncData.amortizationId
                     )
                     if (amort?.uuid) syncData.amortizationUuid = amort.uuid
+                }
+                // 7. Group UUID (for records)
+                if (syncData.groupId && !syncData.groupUuid) {
+                    const group = await this.db.get(
+                        'groupMeta',
+                        syncData.groupId
+                    )
+                    if (group?.uuid) syncData.groupUuid = group.uuid
                 }
             }
 
@@ -4800,11 +4974,12 @@ class DataService {
     async getCategorySetting(key, ledgerId = null) {
         const targetLedgerId = ledgerId ?? this.activeLedgerId
         const scopedKey = `${key}_${targetLedgerId}`
+        const isPrimaryLedger = Number(targetLedgerId) === 1
 
         if (this.useLocalStorage) {
             let val = JSON.parse(localStorage.getItem(scopedKey) || 'null')
-            // Migration: 如果 per-ledger key 不存在，從全域 key 遷移
-            if (!val) {
+            // Migration: 僅在主帳本 (#1) 首次讀取時從全域 legacy key 遷移，避免新帳本誤繼承舊全域分類（對齊 #BUDGET-KEY-H5）
+            if (!val && isPrimaryLedger) {
                 const globalVal = JSON.parse(
                     localStorage.getItem(key) || 'null'
                 )
@@ -4818,8 +4993,8 @@ class DataService {
 
         try {
             let val = await this.db.get('settings', scopedKey)
-            // Migration: 如果 per-ledger key 不存在，從全域 key 遷移
-            if (!val) {
+            // Migration: 僅在主帳本 (#1) 首次讀取時從全域 legacy key 遷移
+            if (!val && isPrimaryLedger) {
                 const globalVal = await this.db.get('settings', key)
                 if (globalVal) {
                     await this.db.put('settings', {
@@ -5419,19 +5594,29 @@ class DataService {
                         am.accountUuid = primary.uuid || null
                     }
 
-                    // 5. 轉移 credit_statements
+                    // 5. 轉移 credit_statements（若 primary 已有同期別帳單則刪除重複帳單，避免同卡同月雙帳單）
+                    const existingPrimaryPeriods = new Set(
+                        allStatements
+                            .filter(s => s.accountId === primary.id && s.period)
+                            .map(s => s.period)
+                    )
                     const stmtsToUpdate = allStatements.filter(
                         s => s.accountId === redId
                     )
                     for (const stmt of stmtsToUpdate) {
-                        await this.updateCreditStatement(
-                            stmt.id,
-                            {
-                                accountId: primary.id,
-                            },
-                            true
-                        )
-                        stmt.accountId = primary.id
+                        if (stmt.period && existingPrimaryPeriods.has(stmt.period)) {
+                            await this.deleteCreditStatement(stmt.id, true)
+                        } else {
+                            await this.updateCreditStatement(
+                                stmt.id,
+                                {
+                                    accountId: primary.id,
+                                },
+                                true
+                            )
+                            stmt.accountId = primary.id
+                            if (stmt.period) existingPrimaryPeriods.add(stmt.period)
+                        }
                     }
 
                     // 6. 轉移 其他帳戶的 autoPayAccountId
@@ -6126,17 +6311,25 @@ class DataService {
         for (const record of periodRecords) {
             // 信用卡消費：type='expense' 且 account 為該信用卡
             if (record.type === 'expense') {
-                totalExpense += record.amount
+                totalExpense = roundMoney(
+                    totalExpense + (Number(record.amount) || 0)
+                )
             }
             // 商家退款/刷退：type='income' 且為一般非還款分類
             else if (record.type === 'income') {
-                totalRepayment += record.amount
+                totalRepayment = roundMoney(
+                    totalRepayment + (Number(record.amount) || 0)
+                )
             }
         }
 
-        const currentBalance = Math.max(0, totalExpense - totalRepayment)
+        const currentBalance = roundMoney(
+            Math.max(0, totalExpense - totalRepayment)
+        )
         const creditLimit = account.creditLimit || 0
-        const availableCredit = Math.max(0, creditLimit - currentBalance)
+        const availableCredit = roundMoney(
+            Math.max(0, creditLimit - currentBalance)
+        )
 
         return {
             totalExpense,
@@ -6875,10 +7068,12 @@ unbilledStartDate = new Date(lastStatementEndDate)
         let totalExp = 0
         let totalRepay = 0
         for (const r of records) {
-            if (r.type === 'expense') totalExp += r.amount
-            else if (r.type === 'income') totalRepay += r.amount
+            if (r.type === 'expense')
+                totalExp = roundMoney(totalExp + (Number(r.amount) || 0))
+            else if (r.type === 'income')
+                totalRepay = roundMoney(totalRepay + (Number(r.amount) || 0))
         }
-        const newAmount = Math.max(0, totalExp - totalRepay)
+        const newAmount = roundMoney(Math.max(0, totalExp - totalRepay))
 
         const updateData = {
             amount: newAmount,
@@ -7001,12 +7196,7 @@ unbilledStartDate = new Date(lastStatementEndDate)
                         roundMoney(stmt.amount - effectivePaid)
                     )
 
-                    if (
-                        amountToPay <= 0 ||
-                        (stmt.status === 'unpaid' && paidForPeriod > 0) ||
-                        (stmt.status === 'partial' &&
-                            paidForPeriod >= roundMoney(stmt.amount))
-                    ) {
+                    if (amountToPay <= 0) {
                         await this.updateCreditStatement(stmt.id, {
                             status: 'paid',
                         })
@@ -7205,11 +7395,29 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 'accountId',
                 card.id
             )
-            const repaymentRecords = records.filter(
-                r =>
-                    r.date >= oldestStatementDateStr &&
-                    isCardFeePaymentRecord(r)
-            )
+            const oldestOpenPeriod = openStatements[0].period
+            const repaymentRecords = records.filter(r => {
+                if (
+                    r.date < oldestStatementDateStr ||
+                    !isCardFeePaymentRecord(r)
+                ) {
+                    return false
+                }
+                // 若還款備註明確標註更早期別（如逾期補繳上一期已結帳單），
+                // 絕不納入下一未清帳單的沖抵池，避免單筆繳款誤抵兩期帳單
+                const desc =
+                    typeof r.description === 'string' ? r.description : ''
+                const taggedPeriod =
+                    /(?:^|[^0-9])(\d{4}-\d{2})\s*期(?!\d)/.exec(desc)
+                if (
+                    taggedPeriod &&
+                    oldestOpenPeriod &&
+                    taggedPeriod[1] < oldestOpenPeriod
+                ) {
+                    return false
+                }
+                return true
+            })
 
             // 4. 計算出帳日後所有的累計還款總額（沖銷可用池 pool）
             const totalRepaid = roundMoney(
@@ -7362,10 +7570,7 @@ unbilledStartDate = new Date(lastStatementEndDate)
             const id = await tx.store.put(data)
             await tx.done
             if (!skipLog) {
-                await this.logChange('update', 'groupMeta', id, {
-                    uuid: data.uuid,
-                    ledgerId: data.ledgerId,
-                })
+                await this.logChange('update', 'groupMeta', id, data)
             }
             return id
         } catch (error) {
@@ -7442,12 +7647,16 @@ unbilledStartDate = new Date(lastStatementEndDate)
         const nonSettlement = groupRecords.filter(
             r => r.groupStatus !== 'settled'
         )
-        const totalExpense = nonSettlement
-            .filter(r => r.type === 'expense')
-            .reduce((s, r) => s + (r.amount || 0), 0)
-        const totalIncome = nonSettlement
-            .filter(r => r.type === 'income')
-            .reduce((s, r) => s + (r.amount || 0), 0)
+        const totalExpense = roundMoney(
+            nonSettlement
+                .filter(r => r.type === 'expense')
+                .reduce((s, r) => s + (Number(r.amount) || 0), 0)
+        )
+        const totalIncome = roundMoney(
+            nonSettlement
+                .filter(r => r.type === 'income')
+                .reduce((s, r) => s + (Number(r.amount) || 0), 0)
+        )
 
         const debtsMap = new Map()
         if (allDebts) {
@@ -7466,9 +7675,13 @@ unbilledStartDate = new Date(lastStatementEndDate)
                             ? debt.remainingAmount
                             : debt.amount
                     if (debt.type === 'receivable') {
-                        totalReceivable += rem // 被欠款 (被欠支出代墊 或 被欠收入拖欠薪水)
+                        totalReceivable = roundMoney(
+                            totalReceivable + (Number(rem) || 0)
+                        ) // 被欠款 (被欠支出代墊 或 被欠收入拖欠薪水)
                     } else if (debt.type === 'payable') {
-                        totalPayable += rem // 欠別人 (別人代墊支出 或 預領收入)
+                        totalPayable = roundMoney(
+                            totalPayable + (Number(rem) || 0)
+                        ) // 欠別人 (別人代墊支出 或 預領收入)
                     }
                 }
             } else if (
@@ -7477,14 +7690,18 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 (r.debtId === undefined && r.groupStatus === undefined)
             ) {
                 if (r.type === 'expense') {
-                    totalReceivable += r.amount || 0 // 代墊支出 -> 我出的錢，別人欠我
+                    totalReceivable = roundMoney(
+                        totalReceivable + (Number(r.amount) || 0)
+                    ) // 代墊支出 -> 我出的錢，別人欠我
                 } else if (r.type === 'income') {
-                    totalPayable += r.amount || 0 // 普通群組收入 -> 我收到的錢，抵銷代墊
+                    totalPayable = roundMoney(
+                        totalPayable + (Number(r.amount) || 0)
+                    ) // 普通群組收入 -> 我收到的錢，抵銷代墊
                 }
             }
         })
 
-        const netAmount = totalReceivable - totalPayable
+        const netAmount = roundMoney(totalReceivable - totalPayable)
         return {
             totalExpense,
             totalIncome,
@@ -7588,7 +7805,10 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 const meta = await this.getGroupMeta(groupId)
                 if (!meta) throw new Error('Group not found')
 
-                const groupRecords = await this.getGroupRecords(groupId)
+                const groupRecords = await this.getGroupRecords(
+                    groupId,
+                    meta.ledgerId
+                )
                 const allDebts = await this.getDebts({ allLedgers: true })
                 const debtsMap = new Map(allDebts.map(d => [d.id, d]))
 
@@ -7620,10 +7840,10 @@ unbilledStartDate = new Date(lastStatementEndDate)
                     }
                 }
 
-                // 標記群組結清
+                // 標記群組結清（使用者操作需同步至其他裝置，不跳過 sync_log）
                 await this.saveGroupMeta(
                     { ...meta, settled: true, settledAt: Date.now() },
-                    true
+                    false
                 )
 
                 return { meta }
@@ -7658,7 +7878,10 @@ unbilledStartDate = new Date(lastStatementEndDate)
                     throw new Error(`部分退款金額無效: ${amount}`)
                 }
 
-                const groupRecords = await this.getGroupRecords(groupId)
+                const groupRecords = await this.getGroupRecords(
+                    groupId,
+                    meta.ledgerId
+                )
                 const allDebts = await this.getDebts({ allLedgers: true })
                 const debtsMap = new Map(allDebts.map(d => [String(d.id), d]))
 
@@ -7745,14 +7968,17 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 }
 
                 // 檢查是否全數完成
-                const remainingRecords = await this.getGroupRecords(groupId)
+                const remainingRecords = await this.getGroupRecords(
+                    groupId,
+                    meta.ledgerId
+                )
                 const activeCount = remainingRecords.filter(
                     r => r.groupStatus !== 'settled'
                 ).length
                 if (activeCount === 0) {
                     await this.saveGroupMeta(
                         { ...meta, settled: true, settledAt: Date.now() },
-                        true
+                        false
                     )
                 }
 
@@ -7804,7 +8030,8 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 })
 
                 const groupRecords = await this.getGroupRecords(
-                    targetRecord.groupId
+                    targetRecord.groupId,
+                    targetRecord.ledgerId
                 )
                 const remainingActive = groupRecords.filter(
                     r => r.groupStatus !== 'settled'
@@ -7815,7 +8042,7 @@ unbilledStartDate = new Date(lastStatementEndDate)
                     if (meta && !meta.settled) {
                         await this.saveGroupMeta(
                             { ...meta, settled: true, settledAt: Date.now() },
-                            true
+                            false
                         )
                     }
                 }
@@ -7924,25 +8151,33 @@ unbilledStartDate = new Date(lastStatementEndDate)
             }
 
             // 計算實質已還款總額（以現存還款明細為準；若有保留之孤兒付款亦納入累計）
-            const orphanTotal = newPayments
-                .filter(
-                    p =>
-                        (!p.recordId && !p.recordUuid) ||
-                        (debt.recordId &&
-                            String(p.recordId) === String(debt.recordId))
-                )
-                .reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
-            const paidAmountFromRecords = repaymentRecords.reduce(
-                (sum, r) => sum + (Number(r.amount) || 0),
-                0
+            const orphanTotal = roundMoney(
+                newPayments
+                    .filter(
+                        p =>
+                            (!p.recordId && !p.recordUuid) ||
+                            (debt.recordId &&
+                                String(p.recordId) === String(debt.recordId))
+                    )
+                    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
             )
-            const totalPaid = paidAmountFromRecords + orphanTotal
+            const paidAmountFromRecords = roundMoney(
+                repaymentRecords.reduce(
+                    (sum, r) => sum + (Number(r.amount) || 0),
+                    0
+                )
+            )
+            const totalPaid = roundMoney(paidAmountFromRecords + orphanTotal)
 
-            const originalAmount = debt.originalAmount || debt.amount || 0
-// 「既有款項登記」基線（initialPaidAmount）計入已還總額：
+            const originalAmount = roundMoney(
+                debt.originalAmount || debt.amount || 0
+            )
+            // 「既有款項登記」基線（initialPaidAmount）計入已還總額：
             // 基線無對應記帳明細，重算時若漏計會把基線視為未付（remaining 變大、誤撤結清狀態）
-            const baseline = Number(debt.initialPaidAmount) || 0
-            const newRemainingAmount = Math.max(0, originalAmount - totalPaid - baseline)
+            const baseline = roundMoney(Number(debt.initialPaidAmount) || 0)
+            const newRemainingAmount = roundMoney(
+                Math.max(0, roundMoney(originalAmount - totalPaid - baseline))
+            )
             const isSettled = newRemainingAmount <= 0
 
             const updates = {
@@ -8005,7 +8240,10 @@ unbilledStartDate = new Date(lastStatementEndDate)
             const meta = await this.getGroupMeta(groupId)
             if (!meta) return null
 
-            const groupRecords = await this.getGroupRecords(groupId)
+            const groupRecords = await this.getGroupRecords(
+                groupId,
+                meta.ledgerId
+            )
             const allDebts = await this.getDebts({ allLedgers: true })
             const debtsMap = new Map(allDebts.map(d => [String(d.id), d]))
 
@@ -8262,7 +8500,9 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 let initialPaid = Number(debt.initialPaidAmount) || 0
                 if (!isFinite(initialPaid) || initialPaid < 0) initialPaid = 0
                 if (initialPaid > amount) initialPaid = amount
-                const newRemaining = Math.max(0, amount - initialPaid)
+                const newRemaining = roundMoney(
+                    Math.max(0, roundMoney(amount) - roundMoney(initialPaid))
+                )
                 const bornSettled = newRemaining <= 0
                 debtData = {
                     type: debt.type, // 'receivable' | 'payable'
@@ -8436,8 +8676,10 @@ unbilledStartDate = new Date(lastStatementEndDate)
      * @param {number|null} preferredId - 偏好帳戶 ID（通常是原始欠款紀錄的帳戶）
      * @returns {Promise<number|null>}
      */
-    async resolveDefaultSettleAccountId(preferredId = null) {
-        const accounts = await this.getAccounts()
+    async resolveDefaultSettleAccountId(preferredId = null, ledgerId = null) {
+        const accounts = await this.getAccounts(
+            ledgerId ? { ledgerId } : {}
+        )
         if (!accounts || accounts.length === 0) return null
 
         const isCard = acc => acc && acc.type === 'credit_card'
@@ -8549,18 +8791,22 @@ unbilledStartDate = new Date(lastStatementEndDate)
                 const contact = await this.getContact(debt.contactId)
                 const contactName = contact?.name || '未知聯絡人'
 
-                // 決定還款紀錄所屬帳戶
+                // 決定還款紀錄所屬帳戶（鎖定欠款所屬帳本，避免跨帳本誤取其他帳本帳戶）
                 let recordAccountId = accountId
                 if (!recordAccountId && debtRecordAccountId) {
                     // 原始紀錄帳戶若為信用卡，轉導到自動扣繳帳戶/現金（朋友無法還款進信用卡）
                     recordAccountId =
                         await this.resolveDefaultSettleAccountId(
-                            debtRecordAccountId
+                            debtRecordAccountId,
+                            debt.ledgerId
                         )
                 }
                 if (!recordAccountId) {
                     recordAccountId =
-                        await this.resolveDefaultSettleAccountId(null)
+                        await this.resolveDefaultSettleAccountId(
+                            null,
+                            debt.ledgerId
+                        )
                 }
 
                 const record = {
@@ -8653,7 +8899,7 @@ unbilledStartDate = new Date(lastStatementEndDate)
     async repairOrphanedDebtRecords(onProgress) {
         try {
             const debts = await this.getDebts({ allLedgers: true })
-            const allContacts = await this.getContacts()
+            const allContacts = await this.getContacts({ allLedgers: true })
             const allRecords = await this.getRecords({ allLedgers: true })
             const allAccounts = await this.getAccounts({ allLedgers: true })
 
@@ -8829,9 +9075,13 @@ for (const accounts of accountMap.values()) {
                     0
 
                 if (debt.type === 'receivable') {
-                    totalReceivable += amount
+                    totalReceivable = roundMoney(
+                        totalReceivable + (Number(amount) || 0)
+                    )
                 } else {
-                    totalPayable += amount
+                    totalPayable = roundMoney(
+                        totalPayable + (Number(amount) || 0)
+                    )
                 }
 
                 if (!byContact[debt.contactId]) {
@@ -8850,9 +9100,15 @@ for (const accounts of accountMap.values()) {
                 }
 
                 if (debt.type === 'receivable') {
-                    byContact[debt.contactId].receivable += amount
+                    byContact[debt.contactId].receivable = roundMoney(
+                        byContact[debt.contactId].receivable +
+                            (Number(amount) || 0)
+                    )
                 } else {
-                    byContact[debt.contactId].payable += amount
+                    byContact[debt.contactId].payable = roundMoney(
+                        byContact[debt.contactId].payable +
+                            (Number(amount) || 0)
+                    )
                 }
                 byContact[debt.contactId].debts.push(debt)
             }
@@ -9039,10 +9295,15 @@ for (const accounts of accountMap.values()) {
                 })
             }
 
-            // #BUDGET-KEY-H6：一併清除該帳本的預算設定（IndexedDB + localStorage 快取）。
-            // ledgers store 為 autoIncrement，若不時時清除，刪除帳本 2 後新建的帳本
-            // 可能再次取得 id 2，直接繼承前朝帳本的預算變成「殭屍預算」。
+            // #BUDGET-KEY-H6：一併清除該帳本的預算、分類、排序與釘選設定（IndexedDB + localStorage 快取）。
+            // ledgers store 為 autoIncrement，若不清除，刪除帳本 2 後新建的帳本
+            // 可能再次取得 id 2，直接繼承前朝帳本設定變成「殭屍設定」。
             await this.saveSetting({ key: `budget_settings_${id}`, value: null })
+            await this.saveSetting({ key: `custom_categories_${id}`, value: null })
+            await this.saveSetting({ key: `category_order_${id}`, value: null })
+            await this.saveSetting({ key: `hidden_categories_${id}`, value: null })
+            await this.saveSetting({ key: `recurringOrder_${id}`, value: null })
+            await this.saveSetting({ key: `pinnedAccounts_${id}`, value: null })
             try {
                 localStorage.removeItem(`monthlyBudget_${id}`)
                 localStorage.removeItem(`categoryBudgets_${id}`)

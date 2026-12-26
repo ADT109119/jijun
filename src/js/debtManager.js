@@ -327,7 +327,10 @@ export class DebtManager {
 
     // Show contact summary table as modal
     async showContactSummaryModal() {
-        const allDebts = await this.dataService.getDebts({ settled: false })
+        const allDebts = await this.dataService.getDebts({
+            settled: false,
+            allLedgers: true,
+        })
         const contacts = await this.dataService.getContacts()
 
         // Build summary per contact (包含所有未結清欠款，即便加入群組亦計入聯絡人欠款)
@@ -648,122 +651,7 @@ export class DebtManager {
             return
         }
 
-        // Render debts
-        // 註：此 html 初值為死計算（L782 html = fullHtml 覆寫後才使用），
-        // 保留現況不重構（刪計算屬 90 行重構，另行排程），ESLint warn 留檔
-        // eslint-disable-next-line no-useless-assignment
-        let html = debts
-            .map(debt => {
-                const contact = contacts.find(c => c.id === debt.contactId)
-                const contactName = contact?.name || '未知聯絡人'
-                const isReceivable = debt.type === 'receivable'
-                // Use remainingAmount for display, fallback for backward compatibility
-                const remainingAmount =
-                    debt.remainingAmount ??
-                    debt.originalAmount ??
-                    debt.amount ??
-                    0
-                const originalAmount =
-                    debt.originalAmount ?? debt.amount ?? remainingAmount
-                const paidAmount = originalAmount - remainingAmount
-                const progressPercent =
-                    originalAmount > 0
-                        ? ((paidAmount / originalAmount) * 100).toFixed(0)
-                        : 0
-                const hasPartialPayments = paidAmount > 0 && remainingAmount > 0
-                const hasPaymentHistory =
-                    (debt.payments && debt.payments.length > 0) ||
-                    (Number(debt.initialPaidAmount) || 0) > 0
-                const isHighlighted = this.highlightDebtId === debt.id
-
-                return `
-        <div id="debt-item-${debt.id}" class="bg-wabi-surface rounded-lg border ${isHighlighted ? 'border-wabi-primary ring-2 ring-wabi-primary/20' : 'border-wabi-border'} p-4 ${debt.settled ? 'opacity-60' : ''}" data-debt-id="${debt.id}">
-          <div class="flex items-start justify-between">
-            <div class="flex items-center gap-3">
-              <div class="contact-avatar flex items-center justify-center rounded-full ${isReceivable ? 'bg-wabi-income/20 text-wabi-income ring-2 ring-wabi-income' : 'bg-wabi-expense/20 text-wabi-expense ring-2 ring-wabi-expense'} size-10 overflow-hidden" data-avatar-id="${contact?.avatarFileId || ''}">
-                <i class="fa-solid fa-user"></i>
-              </div>
-              <div>
-                <p class="font-medium text-wabi-text-primary">${escapeHTML(contactName)}</p>
-                <p class="text-sm text-wabi-text-secondary">${isReceivable ? '應收' : '應付'}</p>
-              </div>
-            </div>
-            <div class="text-right">
-              <p class="font-bold ${isReceivable ? 'text-wabi-income' : 'text-wabi-expense'}">${isReceivable ? '+' : '-'}${formatCurrency(remainingAmount)}</p>
-              ${hasPartialPayments ? `<p class="text-xs text-wabi-text-secondary line-through">${formatCurrency(originalAmount)}</p>` : ''}
-              <p class="text-xs text-wabi-text-secondary">${escapeHTML(formatDate(debt.date, 'short'))}</p>
-            </div>
-          </div>
-          ${debt.description ? `<p class="text-sm text-wabi-text-secondary mt-2 pl-13">${escapeHTML(debt.description)}</p>` : ''}
-          ${
-              hasPartialPayments
-                  ? `
-            <div class="mt-2">
-              <div class="flex justify-between text-xs text-wabi-text-secondary mb-1">
-                <span>已${isReceivable ? '收款' : '還款'} ${formatCurrency(paidAmount)}</span>
-                <span>${progressPercent}%</span>
-              </div>
-              <div class="w-full bg-wabi-bg rounded-full h-1.5">
-                <div class="${isReceivable ? 'bg-wabi-income' : 'bg-wabi-expense'} h-1.5 rounded-full" style="width: ${progressPercent}%"></div>
-              </div>
-            </div>
-          `
-                  : ''
-          }
-          ${
-              hasPaymentHistory
-                  ? `
-            <button class="view-history-btn w-full mt-2 py-1 text-xs text-wabi-primary border border-wabi-primary/30 rounded bg-wabi-primary/5" data-id="${debt.id}">
-              <i class="fa-solid fa-clock-rotate-left mr-1"></i>查看還款歷程 (${(debt.payments?.length || 0) + (Number(debt.initialPaidAmount) > 0 ? 1 : 0)} 筆)
-            </button>
-          `
-                  : ''
-          }
-          ${
-              !debt.settled
-                  ? `
-            <div class="flex gap-2 mt-3 pt-3 border-t border-wabi-border">
-              <button class="settle-debt-btn flex-1 py-2 text-sm font-medium text-wabi-surface bg-wabi-primary rounded-lg" data-id="${debt.id}">
-                ${isReceivable ? '全額收款' : '全額還款'}
-              </button>
-              <button class="partial-payment-btn px-4 py-2 text-sm font-medium text-wabi-primary border border-wabi-primary rounded-lg" data-id="${debt.id}">
-                部分
-              </button>
-              <button class="edit-debt-btn px-4 py-2 text-sm font-medium text-wabi-primary border border-wabi-primary rounded-lg" data-id="${debt.id}">
-                <i class="fa-solid fa-pen"></i>
-              </button>
-              <button class="remind-debt-btn px-4 py-2 text-sm font-medium text-wabi-primary border border-wabi-primary rounded-lg" data-id="${debt.id}">
-                <i class="fa-solid fa-paper-plane"></i>
-              </button>
-              <button class="delete-debt-btn px-4 py-2 text-sm font-medium text-wabi-expense border border-wabi-expense rounded-lg" data-id="${debt.id}">
-                <i class="fa-solid fa-trash"></i>
-              </button>
-            </div>
-          `
-                  : `
-            <div class="flex items-center justify-between mt-3 pt-3 border-t border-wabi-border">
-              <div class="flex items-center gap-2 text-sm text-wabi-text-secondary">
-                <i class="fa-solid fa-check-circle text-wabi-income"></i>
-                <span>已於 ${formatDate(formatDateToString(new Date(debt.settledAt)), 'short')} 結清</span>
-              </div>
-              <div class="flex gap-2">
-                <button class="edit-debt-btn px-3 py-1 text-xs font-medium text-wabi-primary border border-wabi-primary rounded-lg" data-id="${debt.id}">
-                  編輯
-                </button>
-                <button class="delete-debt-btn px-3 py-1 text-xs font-medium text-wabi-expense border border-wabi-expense rounded-lg" data-id="${debt.id}">
-                  刪除
-                </button>
-              </div>
-            </div>
-          `
-          }
-        </div>
-      `
-            })
-            .join('')
-
-        // Render group cards (inserted at their sorted positions)
-        // Rebuild the full sorted HTML by interleaving debts and groups
+        // Render debts & groups interleaved in sorted order
         const debtHtmlMap = {}
         // Re-render debts individually for interleaving
         debts.forEach(debt => {
@@ -940,8 +828,9 @@ export class DebtManager {
                       ? 'text-wabi-expense'
                       : 'text-wabi-text-secondary'
             const isGroupHighlighted = this.highlightGroupId === group.id
+            const safeGroupIdAttr = escapeHTML(String(group.id))
             return `
-        <div class="group-card bg-wabi-surface rounded-lg border p-4 ${group.settled ? 'opacity-60' : ''} ${isGroupHighlighted ? 'border-emerald-600 ring-2 ring-emerald-600/20' : 'border-emerald-500/30'}" data-group-id="${group.id}">
+        <div class="group-card bg-wabi-surface rounded-lg border p-4 ${group.settled ? 'opacity-60' : ''} ${isGroupHighlighted ? 'border-emerald-600 ring-2 ring-emerald-600/20' : 'border-emerald-500/30'}" data-group-id="${safeGroupIdAttr}">
           <div class="flex items-start justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0 flex-1">
               <div class="flex items-center justify-center rounded-full bg-emerald-500/20 text-emerald-600 ring-2 ring-emerald-500 size-10 shrink-0">
@@ -964,13 +853,13 @@ export class DebtManager {
               !group.settled
                   ? `
             <div class="flex gap-2 mt-3 pt-3 border-t border-wabi-border">
-              <button class="settle-group-btn flex-1 py-2 text-sm font-medium text-wabi-surface bg-emerald-600 rounded-lg" data-id="${group.id}">
+              <button class="settle-group-btn flex-1 py-2 text-sm font-medium text-wabi-surface bg-emerald-600 rounded-lg" data-id="${safeGroupIdAttr}">
                 一鍵結清
               </button>
-              <button class="partial-settle-group-btn px-4 py-2 text-sm font-medium text-emerald-600 border border-emerald-600 rounded-lg" data-id="${group.id}">
+              <button class="partial-settle-group-btn px-4 py-2 text-sm font-medium text-emerald-600 border border-emerald-600 rounded-lg" data-id="${safeGroupIdAttr}">
                 ${group.netAmount > 0 ? '部分收款' : group.netAmount < 0 ? '部分付款' : '部分結清'}
               </button>
-              <button class="view-group-records-btn px-4 py-2 text-sm font-medium text-wabi-primary border border-wabi-primary rounded-lg" data-id="${group.id}">
+              <button class="view-group-records-btn px-4 py-2 text-sm font-medium text-wabi-primary border border-wabi-primary rounded-lg" data-id="${safeGroupIdAttr}">
                 查看明細
               </button>
             </div>
@@ -1007,8 +896,7 @@ export class DebtManager {
             })
             .join('')
 
-        // Use fullHtml instead of html
-        html = fullHtml
+        let html = fullHtml
 
         // Add pagination controls
         if (totalPages > 1) {
@@ -1238,8 +1126,12 @@ export class DebtManager {
         if (this.highlightGroupId) {
             const targetId = this.highlightGroupId
             setTimeout(() => {
-                const el = this.container.querySelector(
-                    `.group-card[data-group-id="${targetId}"]`
+                const escapedId =
+                    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                        ? CSS.escape(String(targetId))
+                        : String(targetId).replace(/["\\]/g, '\\$&')
+                const el = this.container?.querySelector(
+                    `.group-card[data-group-id="${escapedId}"]`
                 )
                 if (el) {
                     el.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -2284,9 +2176,11 @@ export class DebtManager {
       </div>
     `
 
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
 
         let newAvatarBlob = null
+        let newAvatarObjectUrl = null
 
         // Handle avatar file input
         const avatarInput = modal.querySelector('#avatar-input')
@@ -2296,7 +2190,11 @@ export class DebtManager {
             const file = e.target.files[0]
             if (file && file.type.startsWith('image/')) {
                 newAvatarBlob = file
+                if (newAvatarObjectUrl) {
+                    URL.revokeObjectURL(newAvatarObjectUrl)
+                }
                 const url = URL.createObjectURL(file)
+                newAvatarObjectUrl = url
                 avatarPreview.innerHTML = `
           <img src="${url}" class="w-full h-full object-cover">
           <div class="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity">
@@ -2308,7 +2206,18 @@ export class DebtManager {
 
         const closeModal = () => {
             if (avatarPreviewUrl) URL.revokeObjectURL(avatarPreviewUrl)
+            if (newAvatarObjectUrl) {
+                URL.revokeObjectURL(newAvatarObjectUrl)
+                newAvatarObjectUrl = null
+            }
             modal.remove()
+        }
+        modal._routeCleanup = () => {
+            if (avatarPreviewUrl) URL.revokeObjectURL(avatarPreviewUrl)
+            if (newAvatarObjectUrl) {
+                URL.revokeObjectURL(newAvatarObjectUrl)
+                newAvatarObjectUrl = null
+            }
         }
 
         modal
@@ -2465,7 +2374,7 @@ export class DebtManager {
         if (!groupMeta) return
         const groupRecords = await this.dataService.getGroupRecords(groupId)
         const { netAmount, totalExpense, totalIncome } =
-            this.dataService._calculateGroupNet(groupRecords)
+            await this.dataService._calculateGroupNetAsync(groupRecords)
         // netAmount > 0: 群組欠我 (应收/代墊支出多) → 結清產生收入
         // netAmount < 0: 我欠群組 (應付/收入多) → 結清產生支出
         const netDirection =
@@ -2522,6 +2431,7 @@ export class DebtManager {
         </div>
       </div>
     `
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
         const closeModal = () => modal.remove()
         modal
@@ -2552,7 +2462,7 @@ export class DebtManager {
                         groupId,
                         netAmount,
                         selectedAccountId,
-                        new Date().toISOString().split('T')[0],
+                        formatDateToString(new Date()),
                         '一鍵結清'
                     )
                     closeModal()
@@ -2635,6 +2545,7 @@ export class DebtManager {
         </div>
       </div>
     `
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
         const closeModal = () => modal.remove()
         modal
@@ -2689,7 +2600,7 @@ export class DebtManager {
                         groupId,
                         amount,
                         selectedAccountId,
-                        new Date().toISOString().split('T')[0],
+                        formatDateToString(new Date()),
                         `部分${actionLabel}`,
                         direction
                     )

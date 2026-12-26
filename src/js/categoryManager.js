@@ -47,8 +47,10 @@ export class CategoryManager {
             let saved =
                 await this.dataService.getCategorySetting('custom_categories')
 
-            // Migration from localStorage if IndexedDB is empty but localStorage has data
-            if (!saved || !saved.value) {
+            // Migration from localStorage if IndexedDB is empty but localStorage has data（僅限主帳本 #1，避免新帳本繼承舊全域分類）
+            const isPrimaryLedger =
+                Number(this.dataService.activeLedgerId ?? 1) === 1
+            if ((!saved || !saved.value) && isPrimaryLedger) {
                 const localSaved = localStorage.getItem('customCategories')
                 if (localSaved) {
                     try {
@@ -1022,6 +1024,10 @@ export class CategoryManager {
      * 與專案其他管理類別（themeManager.destroy 等）生命週期慣例一致。
      */
     destroy() {
+        if (this._widgetSyncTimer) {
+            clearTimeout(this._widgetSyncTimer)
+            this._widgetSyncTimer = null
+        }
         this.closeManageCategoriesModal()
     }
 }

@@ -627,9 +627,30 @@ export function stripDangerousKeys(value) {
 export function roundMoney(val, decimals = 2) {
     const num = Number(val)
     if (!Number.isFinite(num)) return 0
-    const factor = Math.pow(10, decimals)
-    const rounded =
-        Math.round((num + Math.sign(num) * Number.EPSILON) * factor) / factor
+    const dec = Number.isInteger(decimals) && decimals >= 0 ? decimals : 2
+    let rounded
+    if (
+        Math.abs(num) < 1e15 &&
+        !String(num).includes('e') &&
+        !String(num).includes('E')
+    ) {
+        const scaled = Number(`${num}e${dec}`)
+        if (Number.isFinite(scaled)) {
+            const sign = scaled < 0 ? -1 : 1
+            rounded = Number(`${sign * Math.round(Math.abs(scaled))}e-${dec}`)
+        }
+    }
+    if (rounded === undefined || !Number.isFinite(rounded)) {
+        const factor = Math.pow(10, dec)
+        rounded =
+            Math.round(
+                (num +
+                    Math.sign(num) *
+                        Number.EPSILON *
+                        Math.max(1, Math.abs(num))) *
+                    factor
+            ) / factor
+    }
     return Object.is(rounded, -0) ? 0 : rounded
 }
 
@@ -674,8 +695,32 @@ export function generateId() {
  * @returns {boolean} 是否為有效日期
  */
 export function isValidDate(dateString) {
+    if (
+        dateString === null ||
+        dateString === undefined ||
+        dateString === ''
+    ) {
+        return false
+    }
+    if (typeof dateString === 'string') {
+        const trimmed = dateString.trim()
+        if (!trimmed) return false
+        const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(trimmed)
+        if (isoMatch) {
+            const y = Number(isoMatch[1])
+            const m = Number(isoMatch[2])
+            const d = Number(isoMatch[3])
+            if (m < 1 || m > 12 || d < 1 || d > 31) return false
+            const check = new Date(y, m - 1, d)
+            return (
+                check.getFullYear() === y &&
+                check.getMonth() === m - 1 &&
+                check.getDate() === d
+            )
+        }
+    }
     const date = new Date(dateString)
-    return date instanceof Date && !isNaN(date)
+    return date instanceof Date && !isNaN(date.getTime())
 }
 
 /**

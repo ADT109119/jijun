@@ -51,6 +51,7 @@ public class NativeSqlitePlugin extends Plugin {
     private static final int DB_HELPER_VERSION = 1;
     private static final double JS_MAX_SAFE_INTEGER = 9007199254740991.0; // 2^53 - 1
     private static final String BLOB_SUBDIR = "jijun_files";
+    private static final long MAX_BLOB_BYTES = 20L * 1024L * 1024L; // 20 MB 防 OOM 上限
 
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean destroyed = new AtomicBoolean(false);
@@ -133,6 +134,7 @@ public class NativeSqlitePlugin extends Plugin {
                 Log.i(TAG, "Opened native SQLite DB: " + database.getPath());
                 call.resolve(res);
             } catch (Exception e) {
+                closeInternal();
                 Log.e(TAG, "Failed to open SQLite DB", e);
                 call.reject("Failed to open SQLite DB: " + e.getMessage(), e);
             }
@@ -342,10 +344,19 @@ public class NativeSqlitePlugin extends Plugin {
 
         submitTask(call, () -> {
             try {
+                // Base64 約為原位元組 4/3 倍，先以字元長度粗篩再精確檢查解碼後位元組數
+                if (base64.length() > (MAX_BLOB_BYTES * 4L) / 3L + 64L) {
+                    call.reject("Blob exceeds maximum size limit (20 MB)");
+                    return;
+                }
                 File dir = getBlobDir();
                 File target = new File(dir, fileName);
                 File tmp = new File(dir, fileName + ".tmp");
                 byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                if (bytes.length > MAX_BLOB_BYTES) {
+                    call.reject("Blob exceeds maximum size limit (20 MB)");
+                    return;
+                }
                 boolean written = false;
                 try {
                     try (FileOutputStream fos = new FileOutputStream(tmp)) {
@@ -395,6 +406,10 @@ public class NativeSqlitePlugin extends Plugin {
                     res.put("exists", false);
                     res.put("base64", "");
                     call.resolve(res);
+                    return;
+                }
+                if (target.length() > MAX_BLOB_BYTES) {
+                    call.reject("Blob exceeds maximum size limit (20 MB)");
                     return;
                 }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -567,9 +582,28 @@ public class NativeSqlitePlugin extends Plugin {
         db.execSQL("CREATE TABLE IF NOT EXISTS _kv_backup (key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER)");
     }
 
+    private static String stripLeadingSqlComments(String sql) {
+        int i = 0;
+        int n = sql.length();
+        while (i < n) {
+            while (i < n && Character.isWhitespace(sql.charAt(i))) i++;
+            if (i + 1 < n && sql.charAt(i) == '-' && sql.charAt(i + 1) == '-') {
+                i += 2;
+                while (i < n && sql.charAt(i) != '\n') i++;
+            } else if (i + 1 < n && sql.charAt(i) == '/' && sql.charAt(i + 1) == '*') {
+                int end = sql.indexOf("*/", i + 2);
+                if (end < 0) return "";
+                i = end + 2;
+            } else {
+                break;
+            }
+        }
+        return sql.substring(i);
+    }
+
     private JSObject executeSingleWrite(SQLiteDatabase db, String sql, JSONArray params) throws JSONException {
         String trimmed = sql.trim();
-        String upper = trimmed.toUpperCase(Locale.ROOT);
+        String upper = stripLeadingSqlComments(trimmed).toUpperCase(Locale.ROOT);
         JSObject res = new JSObject();
 
         if (upper.startsWith("PRAGMA")) {

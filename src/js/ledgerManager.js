@@ -223,23 +223,32 @@ export class LedgerManager {
         const ledger = await this.dataService.getLedger(id)
         if (ledger && this.app?.syncService?.isSignedIn?.()) {
             try {
-                const devLogKey = `sync_shared_devlog_${ledger.uuid}`
-                const devLogId = (
-                    await this.dataService.getSetting(devLogKey)
-                )?.value
-                if (devLogId) {
-                    await this.app.syncService.deleteFile(devLogId).catch(() => {})
-                }
-                const isOwner = await this.isLedgerOwner(id).catch(() => false)
-                if (isOwner && ledger.sharedManifestId) {
-                    await this.app.syncService
-                        .deleteFile(ledger.sharedManifestId)
-                        .catch(() => {})
-                }
-                if (isOwner && ledger.sharedFileId) {
-                    await this.app.syncService
-                        .deleteFile(ledger.sharedFileId)
-                        .catch(() => {})
+                if (this.app.syncService.isSelfHostMode?.()) {
+                    const isOwner = await this.isLedgerOwner(id).catch(() => false)
+                    if (isOwner && ledger.isShared && ledger.sharedFileId) {
+                        await this.app.syncService
+                            ._selfHostSharedDelete(ledger.sharedFileId)
+                            .catch(() => {})
+                    }
+                } else {
+                    const devLogKey = `sync_shared_devlog_${ledger.uuid}`
+                    const devLogId = (
+                        await this.dataService.getSetting(devLogKey)
+                    )?.value
+                    if (devLogId) {
+                        await this.app.syncService.deleteFile(devLogId).catch(() => {})
+                    }
+                    const isOwner = await this.isLedgerOwner(id).catch(() => false)
+                    if (isOwner && ledger.sharedManifestId) {
+                        await this.app.syncService
+                            .deleteFile(ledger.sharedManifestId)
+                            .catch(() => {})
+                    }
+                    if (isOwner && ledger.sharedFileId) {
+                        await this.app.syncService
+                            .deleteFile(ledger.sharedFileId)
+                            .catch(() => {})
+                    }
                 }
             } catch (e) {
                 console.warn('[LedgerManager] 刪除帳本雲端檔案失敗:', e)
@@ -363,7 +372,6 @@ export class LedgerManager {
             'debts',
             'recurring_transactions',
             'amortizations',
-            'credit_statements',
             'records',
         ]
         for (const storeName of storeOrder) {
@@ -475,7 +483,6 @@ export class LedgerManager {
             'debts',
             'recurring_transactions',
             'amortizations',
-            'credit_statements',
             'records',
         ]
         const changes = []
@@ -541,8 +548,33 @@ export class LedgerManager {
             throw new Error('無效的共用帳本或無讀取權限')
         }
 
+        // 嚴格過濾僅允許目標共用帳本的合法 store 變更，並帶入 { isShared: true, allowedLedgerUuid: uuid } 防止劫持個人主帳本 #1
+        const allowedStores = new Set([
+            'ledgers',
+            'groupMeta',
+            'group_meta',
+            'accounts',
+            'contacts',
+            'debts',
+            'recurring_transactions',
+            'amortizations',
+            'records',
+        ])
+        const safeChanges = fileData.changes.filter(c => {
+            if (!c || typeof c !== 'object' || !allowedStores.has(c.storeName)) {
+                return false
+            }
+            const changeLedgerUuid =
+                c.storeName === 'ledgers' ? c.data?.uuid : c.data?.ledgerUuid
+            if (changeLedgerUuid && changeLedgerUuid !== uuid) return false
+            return true
+        })
+
         // Apply shared data changes
-        await sync.applyRemoteChanges(fileData.changes)
+        await sync.applyRemoteChanges(safeChanges, {
+            isShared: true,
+            allowedLedgerUuid: uuid,
+        })
 
         // 種入 appliedKeys：本次 join 已套用過的變更要標記為已套用，
         // 否則下次週期共用同步（_selfHostPullSharedLedgerChanges）會重跑整包
@@ -551,7 +583,7 @@ export class LedgerManager {
             'sync_shared_applied_keys'
         )
         const appliedKeys = new Set(appliedKeysSetting?.value || [])
-        for (const change of fileData.changes) {
+        for (const change of safeChanges) {
             const key = typeof sync._changeKey === 'function'
                 ? sync._changeKey(change)
                 : `${change.deviceId || 'unknown'}|${change.timestamp}|${change.operation}|${change.storeName}`
@@ -563,7 +595,7 @@ export class LedgerManager {
         })
 
         // 找出新增的 ledger
-        const ledgerChanges = fileData.changes.filter(
+        const ledgerChanges = safeChanges.filter(
             c =>
                 c.storeName === 'ledgers' &&
                 (c.operation === 'add' || c.operation === 'update')
@@ -576,6 +608,7 @@ export class LedgerManager {
                 await this.dataService.updateLedger(ledger.id, {
                     isShared: true,
                     sharedFileId: uuid,
+                    sharedProvider: 'selfhost',
                     type: 'shared',
                 })
                 await this.init()
@@ -622,7 +655,8 @@ export class LedgerManager {
             await this.dataService.updateLedger(ledger.id, {
                 isShared: true,
                 sharedManifestId: fileId,
-                sharedFileId: fileData.legacySharedFileId || null,
+                // 不從可寫入的 manifest JSON 寫入 sharedFileId，防止協作者竄改誘導擁有者刪除任意檔案
+                sharedFileId: null,
                 type: 'shared',
             })
             await this.init()

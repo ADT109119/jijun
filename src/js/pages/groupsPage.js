@@ -46,8 +46,9 @@ export class GroupsPage {
                 const netClass = group.netAmount > 0 ? 'text-wabi-income' : group.netAmount < 0 ? 'text-wabi-expense' : 'text-wabi-text-secondary';
                 const netDirection = group.netAmount > 0 ? '待收款' : group.netAmount < 0 ? '待付款' : '已平衡';
 
+                const safeGroupId = escapeHTML(String(group.id))
                 return `
-                  <div class="group-page-card bg-wabi-surface rounded-xl border border-wabi-border p-4 shadow-sm hover:border-emerald-500/50 transition-colors" data-group-id="${group.id}">
+                  <div class="group-page-card bg-wabi-surface rounded-xl border border-wabi-border p-4 shadow-sm hover:border-emerald-500/50 transition-colors" data-group-id="${safeGroupId}">
                     <div class="flex items-start justify-between gap-3">
                       <div class="flex items-center gap-3 min-w-0 flex-1">
                         <div class="flex items-center justify-center rounded-full bg-emerald-500/20 text-emerald-600 ring-2 ring-emerald-500 size-10 shrink-0">
@@ -79,13 +80,13 @@ export class GroupsPage {
                         總收入：<span class="font-medium text-wabi-income">${formatCurrency(group.totalIncome)}</span>
                       </div>
                       <div class="flex gap-2">
-                        <button class="view-group-detail-btn px-3 py-1.5 font-medium text-wabi-primary border border-wabi-primary/40 rounded-lg hover:bg-wabi-primary/5 transition-colors" data-id="${group.id}">
+                        <button class="view-group-detail-btn px-3 py-1.5 font-medium text-wabi-primary border border-wabi-primary/40 rounded-lg hover:bg-wabi-primary/5 transition-colors" data-id="${safeGroupId}">
                           細節
                         </button>
-                        <button class="rename-group-btn px-2.5 py-1.5 text-wabi-text-secondary hover:text-wabi-primary border border-wabi-border rounded-lg" data-id="${group.id}">
+                        <button class="rename-group-btn px-2.5 py-1.5 text-wabi-text-secondary hover:text-wabi-primary border border-wabi-border rounded-lg" data-id="${safeGroupId}">
                           <i class="fa-solid fa-pen"></i>
                         </button>
-                        <button class="delete-group-btn px-2.5 py-1.5 text-wabi-expense hover:bg-wabi-expense/10 border border-wabi-expense/30 rounded-lg" data-id="${group.id}">
+                        <button class="delete-group-btn px-2.5 py-1.5 text-wabi-expense hover:bg-wabi-expense/10 border border-wabi-expense/30 rounded-lg" data-id="${safeGroupId}">
                           <i class="fa-solid fa-trash"></i>
                         </button>
                       </div>
@@ -101,6 +102,7 @@ export class GroupsPage {
         const showAddGroupModal = (groupToEdit = null) => {
             const isEdit = !!groupToEdit
             const modal = document.createElement('div')
+            modal.setAttribute('data-route-modal', 'true')
             modal.className = 'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
             modal.innerHTML = `
               <div class="bg-wabi-bg rounded-lg max-w-sm w-full p-6 shadow-xl">

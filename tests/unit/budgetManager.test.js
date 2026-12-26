@@ -49,6 +49,13 @@ vi.mock('../../src/js/utils.js', () => ({
     }),
     showToast: vi.fn(),
     escapeHTML: vi.fn(s => s),
+    roundMoney: (val, decimals = 2) => {
+        const num = Number(val)
+        if (!Number.isFinite(num)) return 0
+        const factor = Math.pow(10, decimals)
+        const rounded = Math.round((num + Math.sign(num) * Number.EPSILON * Math.max(1, Math.abs(num))) * factor) / factor
+        return Object.is(rounded, -0) ? 0 : rounded
+    },
     // #SEC04：getSafeIconClass 以真實語意提供（白名單外一律 fallback）
     getSafeIconClass: (icon, fallback = 'fa-solid fa-circle-question') =>
         typeof icon === 'string' &&
@@ -938,6 +945,45 @@ describe('BudgetManager', () => {
             modal.querySelector('.remove-cat-budget[data-id="food"]').click()
             expect(modal.querySelector('.cat-budget-item-row[data-id="food"]')).toBeNull()
             expect(modal.querySelector('.quick-add-cat-chip[data-cat-id="food"]')).not.toBeNull()
+        })
+
+        it('開啟預算彈窗後切換網址 hash 應自動關閉彈窗並釋放 Sortable 與監聽器', () => {
+            bm.currentBudget = 10000
+            bm.categoryBudgets = { food: 3000 }
+            bm.categoryBudgetOrder = ['food']
+            const removeListenerSpy = vi.spyOn(window, 'removeEventListener')
+
+            bm.showBudgetModal()
+            expect(document.getElementById('budget-modal')).not.toBeNull()
+            expect(bm._budgetSortable).not.toBeNull()
+            const destroySpy = vi.spyOn(bm._budgetSortable, 'destroy')
+
+            window.dispatchEvent(new HashChangeEvent('hashchange'))
+
+            expect(document.getElementById('budget-modal')).toBeNull()
+            expect(destroySpy).toHaveBeenCalledTimes(1)
+            expect(bm._budgetSortable).toBeNull()
+            expect(bm._onBudgetModalHashChange).toBeNull()
+            expect(removeListenerSpy).toHaveBeenCalledWith(
+                'hashchange',
+                expect.any(Function)
+            )
+            removeListenerSpy.mockRestore()
+        })
+
+        it('開啟月份選擇彈窗後切換網址 hash 應自動關閉並移除監聽器', () => {
+            bm.currentBudget = 10000
+            bm.showBudgetMonthPickerModal(vi.fn())
+            expect(
+                document.getElementById('budget-month-picker-modal')
+            ).not.toBeNull()
+
+            window.dispatchEvent(new HashChangeEvent('hashchange'))
+
+            expect(
+                document.getElementById('budget-month-picker-modal')
+            ).toBeNull()
+            expect(bm._onMonthPickerHashChange).toBeNull()
         })
     })
 })

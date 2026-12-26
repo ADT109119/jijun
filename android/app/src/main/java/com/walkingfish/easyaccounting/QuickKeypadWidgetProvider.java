@@ -10,6 +10,8 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.RemoteViews;
 import android.widget.Toast;
 import org.json.JSONArray;
@@ -37,7 +39,18 @@ import java.util.UUID;
 public class QuickKeypadWidgetProvider extends AppWidgetProvider {
 
     private static final String DATA_PREF_NAME = WidgetStoragePlugin.PREF_NAME;
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     static final String KEYPAD_PREF_NAME = "WidgetKeypadState";
+
+    private static void postToast(Context context, String message) {
+        if (context == null || message == null) return;
+        Context appCtx = context.getApplicationContext();
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show();
+        } else {
+            MAIN_HANDLER.post(() -> Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show());
+        }
+    }
 
     static final String KEY_EXPR = "keypad_expr";
     static final String KEY_TYPE = "keypad_type";
@@ -231,7 +244,7 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
     }
 
     private static String appendToken(String expr, String token) {
-        if (expr.length() >= 14) return expr;
+        if (expr.length() + token.length() > 14) return expr;
         int lastOp = lastOperatorIndex(expr);
         String segment = lastOp >= 0 ? expr.substring(lastOp + 1) : expr;
 
@@ -340,7 +353,8 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
     ) {
         double rawVal = evaluateExpression(expr);
         if (Double.isNaN(rawVal) || Double.isInfinite(rawVal)) {
-            Toast.makeText(context, "算式無效（無法除以零）", Toast.LENGTH_SHORT).show();
+            String msg = expr.contains("/") ? "算式無效（無法除以零）" : "算式格式無效";
+            postToast(context, msg);
             return;
         }
 
@@ -348,11 +362,11 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
         double amountVal = valCents / 100.0;
 
         if (valCents <= 0L) {
-            Toast.makeText(context, "請先輸入有效金額", Toast.LENGTH_SHORT).show();
+            postToast(context, "請先輸入有效金額");
             return;
         }
         if (amountVal > MAX_AMOUNT) {
-            Toast.makeText(context, "金額超出上限", Toast.LENGTH_SHORT).show();
+            postToast(context, "金額超出上限");
             return;
         }
 
@@ -525,10 +539,10 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
                     .putString(keyFor(appWidgetId, KEY_FEEDBACK), feedback)
                     .apply();
 
-            Toast.makeText(context, "已記帳：" + catName + " " + formattedAmount, Toast.LENGTH_SHORT).show();
+            postToast(context, "已記帳：" + catName + " " + formattedAmount);
             WidgetStoragePlugin.triggerAllWidgets(context, false);
         } catch (Exception e) {
-            Toast.makeText(context, "記帳失敗，請稍後再試", Toast.LENGTH_SHORT).show();
+            postToast(context, "記帳失敗，請稍後再試");
         }
     }
 

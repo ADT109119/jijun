@@ -232,13 +232,14 @@ export class RetirementReport {
         let monthlyIncome
         let monthlyExpense
         try {
-            const end = new Date()
-            // 從 5 個月前的月初起算 → 完整涵蓋近 6 個日曆月
+            const now = new Date()
+            // 採計「最近 6 個完整日曆月」（上月底往前推 6 個月），避免月初僅涵蓋約 5 個月卻除 6 造成平均收支嚴重低估
             const start = new Date(
-                end.getFullYear(),
-                end.getMonth() - (MONTHS_SAMPLED - 1),
+                now.getFullYear(),
+                now.getMonth() - MONTHS_SAMPLED,
                 1
             )
+            const end = new Date(now.getFullYear(), now.getMonth(), 0)
             const fmt = d =>
                 `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
             // offsetTransfers=true：轉帳只是錢換位置，不該灌大收入/支出

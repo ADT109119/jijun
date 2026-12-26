@@ -310,6 +310,7 @@ export class PluginManager {
     }
 
     async loadPlugin(pluginData) {
+        let url = null
         try {
             const perms = pluginData.permissions || []
             const sandboxedScript = `
@@ -320,7 +321,7 @@ export class PluginManager {
             const blob = new Blob([sandboxedScript], {
                 type: 'text/javascript',
             })
-            const url = URL.createObjectURL(blob)
+            url = URL.createObjectURL(blob)
 
             const module = await import(url)
             if (module.default && typeof module.default.init === 'function') {
@@ -342,11 +343,13 @@ export class PluginManager {
             } else {
                 console.warn(`Plugin ${pluginData.name} has no init function.`)
             }
-
-            URL.revokeObjectURL(url)
         } catch (e) {
             console.error(`Error loading plugin ${pluginData.name}:`, e)
             showToast(`插件 ${pluginData.name} 載入失敗`, 'error')
+        } finally {
+            if (url) {
+                URL.revokeObjectURL(url)
+            }
         }
     }
 
@@ -695,14 +698,18 @@ export class PluginManager {
             }
         }
 
-        // 2. 取消尚未落盤的 PluginStorage debounce 寫入（勿呼叫 destroy/flush 以免復活已刪除記錄）
+        // 2. 取消尚未落盤的 PluginStorage debounce 寫入並標記已卸載（防止復活已刪除記錄）
         const storage = this.pluginStorages.get(id)
         if (storage) {
-            if (storage.saveTimeout) {
-                clearTimeout(storage.saveTimeout)
-                storage.saveTimeout = null
+            if (typeof storage.markUninstalled === 'function') {
+                storage.markUninstalled()
+            } else {
+                if (storage.saveTimeout) {
+                    clearTimeout(storage.saveTimeout)
+                    storage.saveTimeout = null
+                }
+                storage._dirty = false
             }
-            storage._dirty = false
             this.pluginStorages.delete(id)
         }
 

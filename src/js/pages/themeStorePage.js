@@ -1,11 +1,11 @@
-import { showToast, getStoreUrl, escapeHTML } from '../utils.js'
+import { showToast, getStoreUrl, escapeHTML, isSafeIconClass } from '../utils.js'
 
 // CSS 顏色值白名單（#hex / rgb / rgba / hsl / hsla / 標準色彩名）：
 // 遠端商店的 theme 資料不可信任，直接嵌入 style="" 可被引號 breakout 注入 CSS 規則
 const SAFE_COLOR_RE =
     /^(#[0-9a-fA-F]{3,8}|rgba?\(\s*[\d.%]+(?:\s*,\s*[\d.%]+){2,3}\s*\)|hsla?\(\s*[\d.%]+(?:\s*,\s*[\d.%]+){2,3}\s*\)|[a-zA-Z]+)$/
-// FontAwesome class 白名單（圖示預覽僅允許 fa-* 令牌）
-const SAFE_FA_ICON_RE = /^fa-[a-zA-Z0-9-/ ]+$/
+// 商店主題檔案路徑白名單（防範 //attacker 或 ../ 路徑遍歷跨源載入）
+const SAFE_THEME_FILE_RE = /^(?:\/)?themes\/[a-zA-Z0-9._-]+\.json$/
 
 /** 不可信任的顏色值 → 通過白名單回傳原值，否則回傳 fallback */
 function safeColor(value, fallback) {
@@ -14,11 +14,9 @@ function safeColor(value, fallback) {
         : fallback
 }
 
-/** 不可信任的 FA icon class → 通過白名單回傳原值，否則回傳 null（走色點 fallback） */
+/** 不可信任的 FA icon class → 通過全站統一白名單回傳原值，否則回傳 null（走色點 fallback） */
 function safeIconPreview(value) {
-    return typeof value === 'string' && SAFE_FA_ICON_RE.test(value)
-        ? value
-        : null
+    return isSafeIconClass(value) ? value.trim() : null
 }
 
 export class ThemeStorePage {
@@ -150,7 +148,11 @@ export class ThemeStorePage {
                 btn.textContent = '下載中...'
 
                 try {
-                    const response = await fetch(getStoreUrl(btn.dataset.url))
+                    const themeFile = btn.dataset.url || ''
+                    if (!SAFE_THEME_FILE_RE.test(themeFile)) {
+                        throw new Error('無效的主題檔案路徑')
+                    }
+                    const response = await fetch(getStoreUrl(themeFile))
                     if (!response.ok)
                         throw new Error('Failed to fetch theme JSON')
                     const themeData = await response.json()

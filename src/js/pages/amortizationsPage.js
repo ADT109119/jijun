@@ -5,6 +5,7 @@ import {
     formatDateToString,
     calculateAmortizationDetails,
     customConfirm,
+    roundMoney,
 } from '../utils.js'
 import { showAmortizationModal } from '../amortizationModal.js'
 
@@ -383,7 +384,10 @@ export class AmortizationsPage {
                 )
                 .reduce((sum, r) => sum + (r.amount || 0), 0) +
             (item.startCompletedPeriods || 0) * (item.amountPerPeriod || 0)
-        const remaining = Math.max(0, Math.round(exactTotalToPay - paidSoFar))
+        const remaining =
+            item.decimalStrategy === 'keep'
+                ? Math.max(0, roundMoney(exactTotalToPay - paidSoFar))
+                : Math.max(0, Math.round(exactTotalToPay - paidSoFar))
 
         // 信用卡分期：必須先有自動扣繳帳戶，否則扣款腿無歸屬
         let card = null

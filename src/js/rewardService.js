@@ -116,9 +116,22 @@ const SAFE_AD_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/
 const SAFE_AD_URL_RE = /^https:\/\/[^\s"']+$/
 
 function safeAdColor(value, fallback = '#334A52') {
-    return typeof value === 'string' && SAFE_AD_COLOR_RE.test(value.trim())
-        ? value.trim()
-        : fallback
+    if (typeof value !== 'string') return fallback
+    const trimmed = value.trim()
+    if (!SAFE_AD_COLOR_RE.test(trimmed)) return fallback
+    // 將 3 碼 hex (#RGB) 展開為 6 碼 (#RRGGBB)，避免拼接 alpha 後綴 (15/10) 產生無效 5 碼色碼
+    if (trimmed.length === 4) {
+        return (
+            '#' +
+            trimmed[1] +
+            trimmed[1] +
+            trimmed[2] +
+            trimmed[2] +
+            trimmed[3] +
+            trimmed[3]
+        )
+    }
+    return trimmed
 }
 
 function safeAdUrl(value) {
@@ -309,6 +322,8 @@ export class RewardService {
         // 原生 AdMob 狀態
         this._admobInitialized = false
         this._admobModule = null // 延遲載入的 AdMob 模組
+        this._consentInfo = null // Google UMP 隱私權同意狀態
+        this._canRequestAds = true // UMP 允許載入廣告旗標（非原生或非受管制地區預設為 true）
         this._admobListeners = [] // 原生事件監聽 handle，供清理
         this._settingsNativeFeed = null // 設定頁底部原生廣告 feed
         this._settingsNativePendingCreate = null // 進行中的 NativeAdFeed.create() 任務
@@ -343,6 +358,29 @@ export class RewardService {
                 const { AdMob } = await import('@capacitor-community/admob')
                 this._admobModule = AdMob
 
+                // Google UMP 隱私權同意流程（GDPR / EEA / UK / CH 合規）
+                if (typeof AdMob.requestConsentInfo === 'function') {
+                    try {
+                        let consentInfo = await AdMob.requestConsentInfo()
+                        if (
+                            consentInfo?.isConsentFormAvailable &&
+                            consentInfo?.status === 'REQUIRED' &&
+                            typeof AdMob.showConsentForm === 'function'
+                        ) {
+                            consentInfo = await AdMob.showConsentForm()
+                        }
+                        if (consentInfo) {
+                            this._consentInfo = consentInfo
+                            if (typeof consentInfo.canRequestAds === 'boolean') {
+                                this._canRequestAds = consentInfo.canRequestAds
+                            }
+                        }
+                    } catch (umpErr) {
+                        // 離線或尚未於 AdMob 後台設定 UMP 訊息時靜默降級，不阻擋 App 啟動
+                        console.warn('UMP 隱私同意查詢略過:', umpErr)
+                    }
+                }
+
                 await AdMob.initialize()
 
                 this._admobInitialized = true
@@ -355,6 +393,40 @@ export class RewardService {
             }
         })()
         return this._admobInitPromise
+    }
+
+    /** 是否需顯示「隱私權廣告同意設定」重新開啟入口（EEA/UK/CH） */
+    isPrivacyOptionsRequired() {
+        return (
+            this.isNative &&
+            this._consentInfo?.privacyOptionsRequirementStatus === 'REQUIRED'
+        )
+    }
+
+    /** 開啟 Google UMP 隱私權選項表單供使用者修改同意偏好 */
+    async showPrivacyOptionsForm() {
+        if (!this.isNative) return false
+        try {
+            if (!this._admobModule) {
+                await this._initAdMob()
+            }
+            if (typeof this._admobModule?.showPrivacyOptionsForm === 'function') {
+                await this._admobModule.showPrivacyOptionsForm()
+                if (typeof this._admobModule.requestConsentInfo === 'function') {
+                    const updated = await this._admobModule.requestConsentInfo()
+                    if (updated) {
+                        this._consentInfo = updated
+                        if (typeof updated.canRequestAds === 'boolean') {
+                            this._canRequestAds = updated.canRequestAds
+                        }
+                    }
+                }
+                return true
+            }
+        } catch (e) {
+            console.warn('開啟 UMP 隱私選項表單失敗:', e)
+        }
+        return false
     }
 
     // ── 7 天無廣告狀態 ────────────────────────────
@@ -700,6 +772,9 @@ export class RewardService {
             if (!this._admobInitialized) {
                 await this._initAdMob()
             }
+            if (!this._canRequestAds) {
+                return
+            }
             // 若在初始化期間使用者已切離設定頁或有更新的渲染請求，直接中止
             if (
                 renderSeq !== this._settingsAdRenderSeq ||
@@ -961,8 +1036,8 @@ export class RewardService {
         }
         const AdMob = this._admobModule
 
-        if (!AdMob || !this._admobInitialized) {
-            console.warn('AdMob SDK 初始化失敗，降級顯示內建推廣廣告')
+        if (!AdMob || !this._admobInitialized || !this._canRequestAds) {
+            console.warn('AdMob SDK 未就緒或未取得廣告同意，降級顯示內建推廣廣告')
             return this._showInternalAd()
         }
 

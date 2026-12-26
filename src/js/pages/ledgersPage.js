@@ -570,6 +570,7 @@ export class LedgersPage {
             </div>
         `
 
+        modal.setAttribute('data-route-modal', 'true')
         modal.innerHTML = contentHtml
         document.body.appendChild(modal)
 
@@ -668,7 +669,7 @@ export class LedgersPage {
                     })
                 })
                 .catch(e => {
-                    usersListEl.innerHTML = `<div class="text-red-500 text-center py-2 text-xs">無法載入名單：${e.message}</div>`
+                    usersListEl.innerHTML = `<div class="text-red-500 text-center py-2 text-xs">無法載入名單：${escapeHTML(e?.message || '未知錯誤')}</div>`
                 })
 
             // == 取消共用 (擁有者專用) ==
@@ -838,6 +839,7 @@ export class LedgersPage {
             </div>
         `
 
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
 
         let html5QrCode = null
@@ -850,7 +852,14 @@ export class LedgersPage {
                 }
                 html5QrCode = null
             }
-            modal.querySelector('#qr-reader-container').classList.add('hidden')
+            modal.querySelector('#qr-reader-container')?.classList.add('hidden')
+            if (this._activeScannerCleanup === closeScanner) {
+                this._activeScannerCleanup = null
+            }
+        }
+        this._activeScannerCleanup = closeScanner
+        modal._routeCleanup = () => {
+            closeScanner()
         }
 
         const closeModal = async () => {
@@ -1012,5 +1021,12 @@ export class LedgersPage {
         })
 
         codeInput.focus()
+    }
+
+    destroy() {
+        if (typeof this._activeScannerCleanup === 'function') {
+            this._activeScannerCleanup()
+            this._activeScannerCleanup = null
+        }
     }
 }

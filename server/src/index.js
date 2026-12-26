@@ -98,7 +98,7 @@ async function handleTokenExchange(request, env, corsHeaders) {
     if (
         redirect_uri !== undefined &&
         redirect_uri !== null &&
-        (typeof redirect_uri !== 'string' || redirect_uri.trim().length === 0)
+        (typeof redirect_uri !== 'string' || redirect_uri.trim() !== 'postmessage')
     ) {
         oauthLimiter.recordFailure(ipKey)
         return jsonResponse(
@@ -120,9 +120,10 @@ async function handleTokenExchange(request, env, corsHeaders) {
                     code: code.trim(),
                     client_id: env.GOOGLE_CLIENT_ID,
                     client_secret: env.GOOGLE_CLIENT_SECRET,
-                    redirect_uri: redirect_uri ? redirect_uri.trim() : 'postmessage',
+                    redirect_uri: 'postmessage',
                     grant_type: 'authorization_code',
                 }),
+                signal: AbortSignal.timeout(10000),
             }
         )
 
@@ -224,6 +225,7 @@ async function handleTokenRefresh(request, env, corsHeaders) {
                     client_secret: env.GOOGLE_CLIENT_SECRET,
                     grant_type: 'refresh_token',
                 }),
+                signal: AbortSignal.timeout(10000),
             }
         )
 
@@ -304,7 +306,7 @@ export async function handleRequest(request, env, ctx = null) {
             status: 204,
             headers: {
                 ...Object.fromEntries(corsHeaders.entries()),
-                ...getSecurityHeaders(),
+                ...getSecurityHeaders({ isHttps: url.protocol === 'https:' }),
             },
         })
     }

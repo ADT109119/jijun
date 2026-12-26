@@ -29,6 +29,23 @@ export class PluginStorage {
         this.savePromiseResolve = null
         this.savePromise = null
         this._dirty = false
+        this._uninstalled = false
+        this._writeChain = Promise.resolve()
+    }
+
+    /** 標記外掛已卸載，取消排程並防止進行中的非同步寫入復活已刪除的外掛列 */
+    markUninstalled() {
+        this._uninstalled = true
+        this._dirty = false
+        if (this.saveTimeout) {
+            clearTimeout(this.saveTimeout)
+            this.saveTimeout = null
+        }
+        if (this.savePromiseResolve) {
+            this.savePromiseResolve()
+            this.savePromiseResolve = null
+            this.savePromise = null
+        }
     }
 
     /**
@@ -98,6 +115,7 @@ export class PluginStorage {
      * Debounced save to IndexedDB
      */
     async _saveToDB() {
+        if (this._uninstalled) return
         if (this.saveTimeout) {
             clearTimeout(this.saveTimeout)
         }
@@ -113,38 +131,41 @@ export class PluginStorage {
         const currentResolve = this.savePromiseResolve
 
         // Use a small delay to batch rapid consecutive writes
-        this.saveTimeout = setTimeout(async () => {
+        this.saveTimeout = setTimeout(() => {
             // 切斷類別全域狀態，讓新來的寫入能產出下一輪的 Promise
             this.saveTimeout = null
             this.savePromise = null
             this.savePromiseResolve = null
 
-            try {
-                const tx = this.dataService.db.transaction(
-                    'plugins',
-                    'readwrite'
-                )
-                let pluginData = await tx.store.get(this.pluginId)
+            this._writeChain = this._writeChain
+                .then(async () => {
+                    if (this._uninstalled) return
+                    const tx = this.dataService.db.transaction(
+                        'plugins',
+                        'readwrite'
+                    )
+                    let pluginData = await tx.store.get(this.pluginId)
 
-                // FIX: Create plugin record if missing (prevents silent data loss on first write)
-                if (!pluginData) {
-                    pluginData = { id: this.pluginId, storage: {} }
-                }
-                pluginData.storage = { ...this.cache }
-                await tx.store.put(pluginData)
-                await tx.done
-                this._dirty = false
-            } catch (e) {
-                console.error(
-                    `[PluginStorage] Failed to save storage to DB for ${this.pluginId}`,
-                    e
-                )
-            } finally {
-                // 呼叫該週期專屬的 Resolve
-                if (currentResolve) {
-                    currentResolve()
-                }
-            }
+                    // FIX: Create plugin record if missing (prevents silent data loss on first write)
+                    if (!pluginData) {
+                        pluginData = { id: this.pluginId, storage: {} }
+                    }
+                    pluginData.storage = { ...this.cache }
+                    await tx.store.put(pluginData)
+                    await tx.done
+                    this._dirty = false
+                })
+                .catch(e => {
+                    console.error(
+                        `[PluginStorage] Failed to save storage to DB for ${this.pluginId}`,
+                        e
+                    )
+                })
+                .finally(() => {
+                    if (currentResolve) {
+                        currentResolve()
+                    }
+                })
         }, 50)
 
         return this.savePromise
@@ -167,8 +188,14 @@ export class PluginStorage {
         this.savePromise = null
         this.savePromiseResolve = null
 
-        // Directly write to DB without debounce delay
-        try {
+        if (this._uninstalled) {
+            if (staleResolve) staleResolve()
+            return
+        }
+
+        // 序列化寫入，避免與正在執行中的 debounce 寫入競態
+        const runFlush = this._writeChain.then(async () => {
+            if (this._uninstalled) return
             const tx = this.dataService.db.transaction('plugins', 'readwrite')
             let pluginData = await tx.store.get(this.pluginId)
 
@@ -179,6 +206,11 @@ export class PluginStorage {
             await tx.store.put(pluginData)
             await tx.done
             this._dirty = false
+        })
+        this._writeChain = runFlush.catch(() => {})
+
+        try {
+            await runFlush
         } catch (e) {
             console.error(
                 `[PluginStorage] Failed to flush storage to DB for ${this.pluginId}`,

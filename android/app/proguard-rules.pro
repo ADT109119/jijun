@@ -1,10 +1,3 @@
-# Chart.js
--keep class org.knowm.xchart.** { *; }
--dontwarn org.knowm.xchart.**
-
-# IndexedDB / IDB
--keep class idb.** { *; }
-
 # Capacitor
 -keep class com.getcapacitor.** { *; }
 -keep interface com.getcapacitor.** { *; }

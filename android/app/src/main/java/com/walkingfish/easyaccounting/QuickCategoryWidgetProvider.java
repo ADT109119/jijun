@@ -76,11 +76,12 @@ public class QuickCategoryWidgetProvider extends AppWidgetProvider {
     }
 
     public static void triggerUpdate(Context context) {
-        Intent intent = new Intent(context, QuickCategoryWidgetProvider.class);
-        intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
         int[] ids = AppWidgetManager.getInstance(context).getAppWidgetIds(
             new ComponentName(context, QuickCategoryWidgetProvider.class)
         );
+        if (ids == null || ids.length == 0) return;
+        Intent intent = new Intent(context, QuickCategoryWidgetProvider.class);
+        intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
         intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
         context.sendBroadcast(intent);
     }

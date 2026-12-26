@@ -1353,6 +1353,27 @@ export class NativeSqliteIdbAdapter {
         })
     }
 
+    /**
+     * 清除 SQLite _kv_backup 備份（供 clearAllLocalData 等待落盤，避免非同步刪除尚未完成即重整復活舊鍵）
+     * @param {string[]|null} [keys=null] - 欲清除的鍵；null 表示全表清空
+     */
+    async clearKvBackup(keys = null) {
+        return this._withLock(async () => {
+            if (Array.isArray(keys) && keys.length > 0) {
+                const statements = keys.map(k => ({
+                    sql: 'DELETE FROM _kv_backup WHERE key = ?',
+                    params: [String(k)],
+                }))
+                await this._plugin.executeBatch({ statements })
+                return
+            }
+            await this._plugin.run({
+                sql: 'DELETE FROM _kv_backup',
+                params: [],
+            })
+        })
+    }
+
     // ─────────────────────── Crash-Safe Resumable IndexedDB -> SQLite Migration ───────────────────────
 
     /**

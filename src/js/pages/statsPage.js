@@ -7,10 +7,13 @@ export class StatsPage {
         this.app = app
         this.calendarInstance = null
         this.statisticsManager = null
+        this._renderSeq = 0
     }
 
     async render() {
+        const renderSeq = ++this._renderSeq
         this.destroy()
+        this._renderSeq = renderSeq
 
         this.app.appContainer.innerHTML = `
             <div class="page active max-w-3xl mx-auto">
@@ -57,6 +60,7 @@ export class StatsPage {
             this.app.debtManager
         )
         await this.calendarInstance.render()
+        if (renderSeq !== this._renderSeq) return
 
         // Sync calendar widget data
         const calendarData = extractCalendarWidgetData(this.calendarInstance)
@@ -68,17 +72,19 @@ export class StatsPage {
                 console.warn('[Stats] Widget sync failed:', e)
             }
         }
+        if (renderSeq !== this._renderSeq) return
 
+        const statsContainer = document.getElementById('stats-container')
+        if (!statsContainer) return
         this.statisticsManager = new StatisticsManager(
             this.app.dataService,
             this.app.categoryManager
         )
-        this.statisticsManager.renderStatisticsPage(
-            document.getElementById('stats-container')
-        )
+        await this.statisticsManager.renderStatisticsPage(statsContainer)
     }
 
     destroy() {
+        this._renderSeq++
         if (this.calendarInstance && typeof this.calendarInstance.destroy === 'function') {
             this.calendarInstance.destroy()
             this.calendarInstance = null

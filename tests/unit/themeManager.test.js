@@ -511,10 +511,10 @@ describe('sanitizeSVG & sanitizeSVGToString', () => {
         expect(el.querySelector('foreignObject')).toBeNull()
         expect(el.hasAttribute('onload')).toBe(false)
 
-        const a = el.querySelector('a')
-        expect(a.hasAttribute('href')).toBe(false)
+        expect(el.querySelector('a')).toBeNull()
 
         const circle = el.querySelector('circle')
+        expect(circle).not.toBeNull()
         expect(circle.hasAttribute('onclick')).toBe(false)
     })
 

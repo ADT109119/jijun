@@ -15,6 +15,13 @@ vi.mock('../../src/js/utils.js', () => ({
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;')
     ),
+    isSafeIconClass: vi.fn(
+        icon =>
+            typeof icon === 'string' &&
+            /^(fas|far|fab|fa-solid|fa-regular|fa-brands)\s+fa-[a-zA-Z0-9-]+$/.test(
+                icon.trim()
+            )
+    ),
 }))
 
 import { showToast, getStoreUrl, escapeHTML } from '../../src/js/utils.js'

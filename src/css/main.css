@@ -497,6 +497,43 @@ body.has-offline-banner #toast {
     }
 }
 
+/* Android 15/16 Edge-to-Edge 平板／橫向螢幕安全區補強（>= 768px 原生環境） */
+@media (min-width: 768px) {
+    body.is-capacitor-native {
+        padding-top: 0px;
+    }
+
+    body.is-capacitor-native #app-container {
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-right: env(safe-area-inset-right, 0px);
+    }
+
+    body.is-capacitor-native #bottom-nav {
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-left: env(safe-area-inset-left, 0px);
+    }
+
+    body.is-capacitor-native #offline-banner {
+        top: env(safe-area-inset-top, 0px);
+    }
+
+    body.is-capacitor-native .sticky.top-0,
+    body.is-capacitor-native [class*="sticky"][class*="top-0"] {
+        top: env(safe-area-inset-top, 0px) !important;
+    }
+
+    body.is-capacitor-native::before {
+        content: "";
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: env(safe-area-inset-top, 0px);
+        background-color: rgb(var(--theme-bg, 245 245 243));
+        z-index: 40;
+    }
+}
+
 /* ==================== Skeleton Screen ==================== */
 .skeleton-bg {
     background-color: #e2e8f0;

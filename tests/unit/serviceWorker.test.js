@@ -208,7 +208,7 @@ describe('public/serviceWorker.js', () => {
 
         expect(res.intercepted).toBe(true)
         expect(harness.fetchMock).toHaveBeenCalledTimes(1)
-        expect(harness.store.get('dynamic-v2.1.2.4-dev')?.has(assetUrl)).toBe(true)
+        expect(harness.store.get('dynamic-v2.1.10.2-dev')?.has(assetUrl)).toBe(true)
     })
 
     it('activate 時應清除 DYNAMIC_CACHE 內殘留的跨域 / Drive / API 快取項目，並保留同源資源', async () => {
@@ -225,7 +225,7 @@ describe('public/serviceWorker.js', () => {
             'https://jijun.the-walking-fish.com/assets/main.css',
             { ok: true }
         )
-        harness.store.set('dynamic-v2.1.2.4-dev', dyn)
+        harness.store.set('dynamic-v2.1.10.2-dev', dyn)
 
         await harness.dispatchActivate()
 
@@ -247,7 +247,7 @@ describe('public/serviceWorker.js', () => {
                 const navUrl = 'https://jijun.the-walking-fish.com/'
                 const cachedRes = { ok: true, status: 200, source: 'cache' }
                 harness.store.set(
-                    'app-v2.1.2.4-dev',
+                    'app-v2.1.10.2-dev',
                     new Map([[navUrl, cachedRes]])
                 )
 
@@ -293,7 +293,7 @@ describe('public/serviceWorker.js', () => {
                 resolveSlowFetch(freshRes)
                 await Promise.all(result.waitPromises)
                 expect(
-                    harness.store.get('dynamic-v2.1.2.4-dev')?.get(navUrl)
+                    harness.store.get('dynamic-v2.1.10.2-dev')?.get(navUrl)
                         ?.source
                 ).toBe('network-fresh')
             } finally {
@@ -307,7 +307,7 @@ describe('public/serviceWorker.js', () => {
                 const navUrl = 'https://jijun.the-walking-fish.com/'
                 const cachedRes = { ok: true, status: 200, source: 'cache' }
                 harness.store.set(
-                    'app-v2.1.2.4-dev',
+                    'app-v2.1.10.2-dev',
                     new Map([[navUrl, cachedRes]])
                 )
 
@@ -345,7 +345,7 @@ describe('public/serviceWorker.js', () => {
                 const navUrl = 'https://jijun.the-walking-fish.com/'
                 const cachedRes = { ok: true, status: 200, source: 'cache' }
                 harness.store.set(
-                    'app-v2.1.2.4-dev',
+                    'app-v2.1.10.2-dev',
                     new Map([[navUrl, cachedRes]])
                 )
                 harness.fetchMock.mockRejectedValueOnce(new Error('offline'))

@@ -201,8 +201,11 @@ export class EasyAccountingApp {
             }
         }
 
-        this.processRecurringTransactions()
-            .then(updatedCount => {
+        // 依序執行啟動排程：固定收支 → 攤提/分期 → 信用卡自動出帳與扣款，
+        // 避免併發執行造成信用卡帳單漏計當日新生成的固定/分期交易，且單一失敗不阻斷後續排程
+        ;(async () => {
+            try {
+                const updatedCount = await this.processRecurringTransactions()
                 const currentRoute = (window.location.hash || '').split('?')[0]
                 if (
                     updatedCount > 0 &&
@@ -212,12 +215,20 @@ export class EasyAccountingApp {
                 ) {
                     this.router.currentPage.render()
                 }
-            })
-            .catch(err => {
+            } catch (err) {
                 console.error('[Recurring] 啟動自動處理固定收支失敗:', err)
-            })
-        this.processAmortizations()
-        this.processCreditCardStatements()
+            }
+            try {
+                await this.processAmortizations()
+            } catch (err) {
+                console.error('[Amortization] 啟動自動處理攤提分期失敗:', err)
+            }
+            try {
+                await this.processCreditCardStatements()
+            } catch (err) {
+                console.error('[CreditCard] 啟動處理信用卡帳單失敗:', err)
+            }
+        })()
         this._setupCreditAutoPayScheduler()
 
         // 檢查版本升級並自動彈出最新 Changelog Modal
@@ -232,7 +243,7 @@ export class EasyAccountingApp {
 
         // Connect DataService hooks to PluginManager & NotificationService
         this.dataService.setHookProvider(async (hookName, payload) => {
-            if (hookName === 'afterAddRecord') {
+            if (hookName === 'onRecordSaveAfter') {
                 this.notificationService.handleRecordAdded()
             }
             return await this.pluginManager.triggerHook(hookName, payload)
@@ -508,7 +519,7 @@ export class EasyAccountingApp {
         if (
             typeof document !== 'undefined' &&
             document.querySelector(
-                '#ledger-switcher-popup, #manage-categories-modal, #custom-category-modal, #guide-tour-bubble'
+                '#ledger-switcher-popup, #manage-categories-modal, #add-category-modal, #delete-category-confirm-modal, #budget-modal, #budget-month-picker-modal, #guide-tour-bubble, [data-route-modal]'
             )
         ) {
             return
@@ -948,8 +959,16 @@ export class EasyAccountingApp {
                         }
                     }
 
+                    // 冪等守衛：若本分期計畫於 nextDueDate 已存在關聯紀錄（如前次崩潰中斷後重跑），
+                    // 不重複建立交易，僅補齊進度推進
+                    const existingForAmort =
+                        recordsByAmortId.get(item.id) || []
+                    const alreadyGeneratedForDate = existingForAmort.some(
+                        r => r.date === nextDueDate
+                    )
+
                     // 產生一筆記帳紀錄
-                    if (generateAmount > 0) {
+                    if (generateAmount > 0 && !alreadyGeneratedForDate) {
                         if (item.chargeMode === 'upfront') {
                             // 信用卡分期：每期 = 轉帳對（扣款帳戶支出 + 卡收入）
                             // 卡收入抵銷欠款 → 額度逐月釋放
@@ -1024,20 +1043,15 @@ export class EasyAccountingApp {
                         1,
                         amortAnchorDay
                     )
-                }
 
-                // 更新攤提狀態
-                if (
-                    completedPeriods !== item.completedPeriods ||
-                    nextDueDate !== item.nextDueDate
-                ) {
-                    const updates = { completedPeriods, nextDueDate }
+                    // 每期立即持久化進度，防止多期迴圈中途異常時重跑重複扣款
+                    const stepUpdates = { completedPeriods, nextDueDate }
                     if (completedPeriods >= item.periods) {
-                        updates.status = 'completed'
+                        stepUpdates.status = 'completed'
                     }
                     await this.dataService.updateAmortization(
                         item.id,
-                        updates,
+                        stepUpdates,
                         true
                     )
                 }
@@ -1078,7 +1092,23 @@ export class EasyAccountingApp {
             const todayStr = this._todayStr()
             if (this._lastCreditAutoPayDate === todayStr) return
             this._lastCreditAutoPayDate = todayStr
-            this.processCreditCardStatements()
+            if (!this.dataService) {
+                this.processCreditCardStatements()
+                return
+            }
+            ;(async () => {
+                try {
+                    await this.processRecurringTransactions()
+                } catch (e) {
+                    console.error('[DailyScheduler] 固定收支排程失敗:', e)
+                }
+                try {
+                    await this.processAmortizations()
+                } catch (e) {
+                    console.error('[DailyScheduler] 攤提分期排程失敗:', e)
+                }
+                await this.processCreditCardStatements()
+            })()
         }
 
         // 每小時檢查一次（覆蓋跨午夜、長時間後台運行場景）
@@ -1231,6 +1261,7 @@ export class EasyAccountingApp {
 
                 registration.addEventListener('updatefound', () => {
                     const newWorker = registration.installing
+                    if (!newWorker) return
                     newWorker.addEventListener('statechange', () => {
                         if (
                             newWorker.state === 'installed' &&
@@ -1434,7 +1465,7 @@ export class EasyAccountingApp {
         if (!navAddIcon) return
 
         const currentHash = window.location.hash || '#home'
-        const isEditUrl = currentHash.includes('editRecordId=')
+        const isEditUrl = /[?&](?:id|editRecordId)=/.test(currentHash)
         const isAddPage = (currentHash === '#add' || currentHash.startsWith('#add')) && !isEditUrl
         const isAiEnabled = this.aiService ? this.aiService.isExperimentalEnabled() : false
 

@@ -1,6 +1,6 @@
 // 現代化 Service Worker（v2：precache + opaque cache-first）
 // 使用統一的版本號和 build hash 命名快取
-const APP_VERSION = '2.1.2.4' // build 時自動注入 package.json 的版本號
+const APP_VERSION = '2.1.10.2' // build 時自動注入 package.json 的版本號
 const BUILD_HASH = 'dev' // build 時自動注入（assets 清單的 hash；dev 模式固定 'dev'）
 
 // 快取命名帶 BUILD_HASH：新 build 的 SW 用新快取，舊快取在 activate 時清理
@@ -74,15 +74,22 @@ self.addEventListener('install', event => {
                     console.warn('precache 失敗（首次使用會走網路）:', url)
                 }
             }
-            await Promise.all(
-                [...CORE_URLS, ...assetUrls, ...CDN_URLS].map(put)
-            )
+            // 分批預快取（每批 6 個），避免一次並發數十個請求阻塞首屏網路
+            const allUrls = [...new Set([...CORE_URLS, ...assetUrls, ...CDN_URLS])]
+            const BATCH_SIZE = 6
+            for (let i = 0; i < allUrls.length; i += BATCH_SIZE) {
+                await Promise.all(allUrls.slice(i, i + BATCH_SIZE).map(put))
+            }
 
             console.log(
                 `Service Worker v${APP_VERSION} (build ${BUILD_HASH}) 安裝完成（${assetUrls.length} 個本機 assets）`
             )
-            // 強制跳過等待，立即激活新版本
-            return self.skipWaiting()
+            // 若目前尚未有任何舊版 SW 控制頁面（首次安裝），直接接管；
+            // 若為版本升級，保留 waiting 狀態讓 App 內「檢查更新 / 發現新版本」橫幅優雅觸發 SKIP_WAITING，
+            // 避免舊頁面尚未重整就刪除舊版 build assets 導致動態模組 404。
+            if (!self.registration?.active) {
+                return self.skipWaiting()
+            }
         })()
     )
 })
@@ -185,7 +192,7 @@ self.addEventListener('fetch', event => {
     // 同步狀態 / admin 帳號列表 / 備份清單等是動態資料，
     // cache-first 會讓 PUT/POST 變更後的 GET 讀到 SW 舊快取
     // （瀏覽器 cache:'no-store' 對 SW 攔截無效）。
-    if (reqUrl.pathname.startsWith('/api/') || reqUrl.pathname.includes('/api/')) {
+    if (reqUrl.pathname.includes('/api/')) {
         return
     }
 
@@ -251,6 +258,10 @@ async function networkFirst(request, event) {
                         .catch(() => {})
                     await trimDynamicCache(cache)
                 }
+                return networkResponse
+            }
+            // 無快取時保留真實 HTTP 回應（例如 404），避免一概轉成 503
+            if (!cachedResponse && networkResponse) {
                 return networkResponse
             }
         } catch (error) {
@@ -442,6 +453,14 @@ function getTodayTotal() {
     return new Promise(resolve => {
         // Open without version parameter to automatically use the latest active DB version
         const request = indexedDB.open('EasyAccountingDB')
+        // 關鍵防護：若主程式尚未初始化資料庫，SW 絕不可建立空的 v1 資料庫（否則後續升級可能跳過 v1 store 建立）
+        request.onupgradeneeded = event => {
+            try {
+                event.target.transaction?.abort()
+            } catch (_) {
+                // ignore abort errors
+            }
+        }
         request.onerror = () => resolve({ income: 0, expense: 0 })
         request.onsuccess = event => {
             const db = event.target.result

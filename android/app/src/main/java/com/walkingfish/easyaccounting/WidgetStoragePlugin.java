@@ -59,48 +59,61 @@ public class WidgetStoragePlugin extends Plugin {
             String carrierCode = call.getString("carrierCode", "");
 
             SharedPreferences sharedPref = getContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-            SharedPreferences.Editor editor = sharedPref.edit();
-            editor.putString("today_expense", todayExpense);
-            editor.putLong(KEY_TODAY_EXPENSE_CENTS, todayExpenseCents);
-            if (todayExpenseDate != null && !todayExpenseDate.isEmpty()) {
-                editor.putString(KEY_TODAY_EXPENSE_DATE, todayExpenseDate);
-            }
-            editor.putString("month_balance", monthBalance);
-            editor.putLong(KEY_MONTH_BALANCE_CENTS, monthBalanceCents);
-            if (monthBalanceYm != null && !monthBalanceYm.isEmpty()) {
-                editor.putString(KEY_MONTH_BALANCE_YM, monthBalanceYm);
-            }
-            editor.putString("budget_progress_text", budgetProgressText);
-            editor.putInt("budget_progress_val", budgetProgressVal != null ? budgetProgressVal : 0);
-            editor.putString("category_budget_status", categoryBudgetStatus);
-            editor.putString("carrier_code", carrierCode);
+            synchronized (PENDING_LOCK) {
+                // 若桌面小工具尚有未同步的暫存記帳紀錄，避免以舊的 DB 快照覆蓋小工具剛寫入的樂觀統計與行事曆 JSON
+                String pendingRaw = sharedPref.getString(KEY_PENDING_RECORDS, "[]");
+                boolean hasPendingRecords = false;
+                try {
+                    if (pendingRaw != null && !pendingRaw.isEmpty()) {
+                        hasPendingRecords = new JSONArray(pendingRaw).length() > 0;
+                    }
+                } catch (Exception ignored) {}
 
-            if (call.hasOption("activeLedgerUuid")) {
-                editor.putString(KEY_ACTIVE_LEDGER_UUID, call.getString("activeLedgerUuid", ""));
-            }
-            if (call.hasOption("calendarMonthlyJson")) {
-                editor.putString("calendar_monthly_json", call.getString("calendarMonthlyJson", "{}"));
-            }
-            if (call.hasOption("widgetCategoriesJson")) {
-                editor.putString("widget_categories_json", call.getString("widgetCategoriesJson", "{}"));
-            }
+                SharedPreferences.Editor editor = sharedPref.edit();
+                if (!hasPendingRecords) {
+                    editor.putString("today_expense", todayExpense);
+                    editor.putLong(KEY_TODAY_EXPENSE_CENTS, todayExpenseCents);
+                    if (todayExpenseDate != null && !todayExpenseDate.isEmpty()) {
+                        editor.putString(KEY_TODAY_EXPENSE_DATE, todayExpenseDate);
+                    }
+                    editor.putString("month_balance", monthBalance);
+                    editor.putLong(KEY_MONTH_BALANCE_CENTS, monthBalanceCents);
+                    if (monthBalanceYm != null && !monthBalanceYm.isEmpty()) {
+                        editor.putString(KEY_MONTH_BALANCE_YM, monthBalanceYm);
+                    }
+                    if (call.hasOption("calendarMonthlyJson")) {
+                        editor.putString("calendar_monthly_json", call.getString("calendarMonthlyJson", "{}"));
+                    }
+                }
+                editor.putString("budget_progress_text", budgetProgressText);
+                editor.putInt("budget_progress_val", budgetProgressVal != null ? budgetProgressVal : 0);
+                editor.putString("category_budget_status", categoryBudgetStatus);
+                editor.putString("carrier_code", carrierCode);
 
-            // 主題設定與色票同步
-            if (call.hasOption("themeMode")) {
-                editor.putString("theme_mode", call.getString("themeMode", "system"));
-                editor.putBoolean("theme_is_dark", Boolean.TRUE.equals(call.getBoolean("themeIsDark", false)));
-                editor.putString("theme_bg", call.getString("themeBg", ""));
-                editor.putString("theme_surface", call.getString("themeSurface", ""));
-                editor.putString("theme_primary", call.getString("themePrimary", ""));
-                editor.putString("theme_accent", call.getString("themeAccent", ""));
-                editor.putString("theme_text_primary", call.getString("themeTextPrimary", ""));
-                editor.putString("theme_text_secondary", call.getString("themeTextSecondary", ""));
-                editor.putString("theme_expense", call.getString("themeExpense", ""));
-                editor.putString("theme_income", call.getString("themeIncome", ""));
-                editor.putString("theme_border", call.getString("themeBorder", ""));
-            }
+                if (call.hasOption("activeLedgerUuid")) {
+                    editor.putString(KEY_ACTIVE_LEDGER_UUID, call.getString("activeLedgerUuid", ""));
+                }
+                if (call.hasOption("widgetCategoriesJson")) {
+                    editor.putString("widget_categories_json", call.getString("widgetCategoriesJson", "{}"));
+                }
 
-            editor.apply();
+                // 主題設定與色票同步
+                if (call.hasOption("themeMode")) {
+                    editor.putString("theme_mode", call.getString("themeMode", "system"));
+                    editor.putBoolean("theme_is_dark", Boolean.TRUE.equals(call.getBoolean("themeIsDark", false)));
+                    editor.putString("theme_bg", call.getString("themeBg", ""));
+                    editor.putString("theme_surface", call.getString("themeSurface", ""));
+                    editor.putString("theme_primary", call.getString("themePrimary", ""));
+                    editor.putString("theme_accent", call.getString("themeAccent", ""));
+                    editor.putString("theme_text_primary", call.getString("themeTextPrimary", ""));
+                    editor.putString("theme_text_secondary", call.getString("themeTextSecondary", ""));
+                    editor.putString("theme_expense", call.getString("themeExpense", ""));
+                    editor.putString("theme_income", call.getString("themeIncome", ""));
+                    editor.putString("theme_border", call.getString("themeBorder", ""));
+                }
+
+                editor.apply();
+            }
 
             triggerAllWidgets(getContext(), true);
 

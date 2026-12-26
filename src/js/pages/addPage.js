@@ -3068,7 +3068,7 @@ export class AddPage {
             } else {
                 navAddBtn.onclick = (e) => {
                     const currentHash = window.location.hash || '#home'
-                    const isEditUrl = currentHash.includes('editRecordId=')
+                    const isEditUrl = /[?&](?:id|editRecordId)=/.test(currentHash)
                     const isAddPage = (currentHash === '#add' || currentHash.startsWith('#add')) && !isEditUrl
                     if (isAddPage && this.aiService && this.aiService.isExperimentalEnabled()) {
                         e.preventDefault()
@@ -3141,6 +3141,7 @@ export class AddPage {
         const aiService = this.aiService || this.app.aiService
         const modal = document.createElement('div')
         modal.id = 'gemini-voice-modal'
+        modal.setAttribute('data-route-modal', 'true')
         modal.className = 'fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 animate-fade-in'
 
         modal.innerHTML = `
@@ -3173,7 +3174,7 @@ export class AddPage {
                     <!-- AI 實時淡入生成輸出視窗 (低調簡約灰色風) -->
                     <div id="gemini-ai-stream-box" class="hidden p-2.5 rounded-xl bg-wabi-bg/60 border border-wabi-border/40 text-xs font-mono space-y-1 overflow-hidden transition-all duration-300">
                         <div class="flex items-center justify-between text-[11px] text-wabi-text-secondary/60 pb-0.5">
-                            <span class="flex items-center gap-1.5"><i class="fa-solid fa-sparkles text-amber-500/70 text-[10px] animate-pulse"></i> AI 思考生成中...</span>
+                            <span class="flex items-center gap-1.5"><i class="fa-solid fa-wand-magic-sparkles text-amber-500/70 text-[10px] animate-pulse"></i> AI 思考生成中...</span>
                         </div>
                         <div id="gemini-ai-stream-text" class="max-h-20 overflow-y-auto leading-relaxed text-[11px] text-wabi-text-secondary/70 dark:text-slate-400 font-mono tracking-wide"></div>
                     </div>
@@ -3242,10 +3243,24 @@ export class AddPage {
             baseText = transcriptInput.value.trim()
         })
 
-        const closeModal = () => {
-            if (recognition && isRecording) {
-                try { recognition.stop() } catch (e) { /* ignore */ }
+        const stopRecognition = () => {
+            if (recognition) {
+                try {
+                    recognition.stop()
+                } catch (_) {
+                    /* ignore */
+                }
+                isRecording = false
             }
+            if (this._activeVoiceStop === stopRecognition) {
+                this._activeVoiceStop = null
+            }
+        }
+        this._activeVoiceStop = stopRecognition
+        modal._routeCleanup = stopRecognition
+
+        const closeModal = () => {
+            stopRecognition()
             modal.remove()
         }
 
@@ -3469,10 +3484,10 @@ export class AddPage {
                     }
                 }
 
-                // 5. 分類匹配：透過智慧模糊與生活同義詞匹配選定目標分類
+                // 5. 分類匹配：透過智慧模糊與生活同義詞匹配選定目標分類（使用辨識後的收支類型，避免收入誤查支出分類）
                 if (parsed.category) {
-                    const currentTypeCats = categoryManager.getAllCategories(currentType)
-                    const matchedCat = fuzzyMatchCategory(parsed.category, currentTypeCats)
+                    const targetTypeCats = categoryManager.getAllCategories(recognizedType)
+                    const matchedCat = fuzzyMatchCategory(parsed.category, targetTypeCats)
                     if (matchedCat) {
                         setSelectedCategory(matchedCat.id)
                         updateSelectedCategoryUI(matchedCat)
@@ -3569,6 +3584,7 @@ export class AddPage {
     showAccountSelectionModal(accounts, currentAccountId, onSelect) {
         const modal = document.createElement('div')
         modal.id = 'account-selection-modal'
+        modal.setAttribute('data-route-modal', 'true')
         modal.className =
             'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
 
@@ -3589,13 +3605,8 @@ export class AddPage {
                 pinnedIds
             )
                 .map(account => {
-                    const isHex = account.color && account.color.startsWith('#')
-                    const colorClass = isHex
-                        ? ''
-                        : escapeHTML(account.color || 'bg-gray-500')
-                    const colorStyle = isHex
-                        ? `style="background-color: ${escapeHTML(account.color)}"`
-                        : ''
+                    const { className: colorClass, style: colorStyle } =
+                        getSafeBgColorStyle(account.color, 'bg-gray-500')
                     const isPinned = pinnedIds.includes(account.id)
                     const pinIcon = isPinned
                         ? 'fa-solid fa-thumbtack text-wabi-accent'
@@ -3815,6 +3826,17 @@ export class AddPage {
                 el._closeAnimHandler = null
             }
         })
+        if (this._activeVoiceStop) {
+            this._activeVoiceStop()
+            this._activeVoiceStop = null
+        }
+        const navAddBtn = document.querySelector('a[data-page="add"]')
+        if (navAddBtn) {
+            navAddBtn.onclick = null
+        }
+        document.getElementById('gemini-voice-modal')?.remove()
+        document.getElementById('account-selection-modal')?.remove()
+        document.getElementById('group-details-modal')?.remove()
         document.getElementById('group-mgmt-menu')?.remove()
         document.getElementById('quick-add-contact-modal')?.remove()
         document.getElementById('payment-modal')?.remove()

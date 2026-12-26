@@ -707,7 +707,10 @@ describe('Batch A/B Code Review 回歸測試', () => {
                 h({ waitUntil: p => installWaits.push(p) })
             )
             await Promise.all(installWaits)
-            const appBucket = store.get('app-v2.1.2.4-dev')
+            const appBucketKey = [...store.keys()].find(k =>
+                k.startsWith('app-v')
+            )
+            const appBucket = appBucketKey ? store.get(appBucketKey) : undefined
             expect(appBucket?.has('/manifest.json')).toBe(false)
             expect(appBucket?.has('/index.html')).toBe(true)
 
@@ -732,9 +735,13 @@ describe('Batch A/B Code Review 回歸測試', () => {
                 })
             )
             await respPromise
-            expect(store.get('dynamic-v2.1.2.4-dev')?.has(bustUrl) || false).toBe(
-                false
+            const dynamicBucketKey = [...store.keys()].find(k =>
+                k.startsWith('dynamic-v')
             )
+            expect(
+                (dynamicBucketKey && store.get(dynamicBucketKey)?.has(bustUrl)) ||
+                    false
+            ).toBe(false)
 
             // 3. getTodayTotal 排除 transfer 與非 activeLedgerId 並關閉 db
             const total = await context.getTodayTotal()

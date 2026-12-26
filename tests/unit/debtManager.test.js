@@ -1016,7 +1016,7 @@ describe('DebtManager - 建構與基本狀態', () => {
         it('netAmount > 0 時顯示「群組欠我」（应收/入帳）', async () => {
             ds.getGroupMeta.mockResolvedValue({ name: '飯錢群組', settled: false })
             ds.getGroupRecords.mockResolvedValue([])
-            ds._calculateGroupNet.mockReturnValue({
+            ds._calculateGroupNetAsync.mockResolvedValue({
                 netAmount: 1000,
                 totalExpense: 1000,
                 totalIncome: 0,
@@ -1042,7 +1042,7 @@ describe('DebtManager - 建構與基本狀態', () => {
         it('netAmount < 0 時顯示「我欠群組」（應付/出帳）', async () => {
             ds.getGroupMeta.mockResolvedValue({ name: '飯錢群組', settled: false })
             ds.getGroupRecords.mockResolvedValue([])
-            ds._calculateGroupNet.mockReturnValue({
+            ds._calculateGroupNetAsync.mockResolvedValue({
                 netAmount: -500,
                 totalExpense: 0,
                 totalIncome: 500,

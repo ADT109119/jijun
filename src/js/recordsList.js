@@ -747,23 +747,10 @@ export class RecordsListManager {
                 const descriptionMatch =
                     r.description && r.description.toLowerCase().includes(query)
                 const amountMatch = r.amount.toString().includes(query)
-                // Include records if they belong to a matched group
+                // Include records if they belong to a matched group (respecting active category/account filters)
                 const groupMatch = r.groupId && matchedGroupIds.has(r.groupId)
                 return descriptionMatch || amountMatch || groupMatch
             })
-            // If group names matched, also include ALL records from matched groups
-            if (matchedGroupIds.size > 0) {
-                const matchedRecords = baseFilteredRecords.filter(
-                    r => r.groupId && matchedGroupIds.has(r.groupId)
-                )
-                const matchedIds = new Set(matchedRecords.map(r => r.id))
-                // Add any records from matched groups that weren't already included
-                this.records.forEach(r => {
-                    if (r.groupId && matchedGroupIds.has(r.groupId) && !matchedIds.has(r.id)) {
-                        baseFilteredRecords.push(r)
-                    }
-                })
-            }
         }
 
         // 2. Perform transfer offsetting on this base list to get records for summary calculation
@@ -914,7 +901,7 @@ export class RecordsListManager {
                     const netLabel = netAmount >= 0 ? '+' : ''
 
                     groupsHtml += `
-                    <div class="group-block mb-2" data-group-id="${groupId}">
+                    <div class="group-block mb-2" data-group-id="${escapeHTML(String(groupId))}">
                         <div class="group-header flex flex-col md:flex-row md:items-center justify-between bg-wabi-primary/5 px-3 py-2 rounded-lg border border-wabi-primary/20 cursor-pointer hover:bg-wabi-primary/10 transition-colors gap-1.5 md:gap-2">
                             <div class="flex items-center justify-between min-w-0 w-full md:w-auto">
                                 <div class="flex items-center gap-1.5 min-w-0">
@@ -988,7 +975,11 @@ export class RecordsListManager {
 
         // Auto-expand and scroll to highlighted group
         if (this.highlightGroupId) {
-            const groupBlock = listContainer.querySelector(`.group-block[data-group-id="${this.highlightGroupId}"]`)
+            const escapedGroupId =
+                typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                    ? CSS.escape(String(this.highlightGroupId))
+                    : String(this.highlightGroupId).replace(/["\\]/g, '\\$&')
+            const groupBlock = listContainer.querySelector(`.group-block[data-group-id="${escapedGroupId}"]`)
             if (groupBlock) {
                 const body = groupBlock.querySelector('.group-body')
                 const chevrons = groupBlock.querySelectorAll('.group-chevron')
@@ -1302,7 +1293,7 @@ export class RecordsListManager {
             return `
                 <label class="flex items-center justify-between p-3 bg-wabi-surface rounded-lg border border-wabi-border hover:border-wabi-primary/40 cursor-pointer transition-colors">
                     <div class="flex items-center min-w-0">
-                        <input type="checkbox" data-cat-key="${catKey}" data-cat-id="${catId}" data-cat-type="${type}" class="h-5 w-5 rounded text-wabi-primary focus:ring-wabi-primary/50 shrink-0" ${isChecked ? 'checked' : ''}>
+                        <input type="checkbox" data-cat-key="${escapeHTML(String(catKey))}" data-cat-id="${escapeHTML(String(catId))}" data-cat-type="${escapeHTML(String(type))}" class="h-5 w-5 rounded text-wabi-primary focus:ring-wabi-primary/50 shrink-0" ${isChecked ? 'checked' : ''}>
                         <span class="ml-3 text-wabi-text-primary text-sm font-medium truncate">${escapeHTML(displayName)}</span>
                     </div>
                     <span class="text-sm font-semibold shrink-0 ml-2 ${amountClass}">${formattedAmount}</span>

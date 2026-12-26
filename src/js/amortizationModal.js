@@ -61,6 +61,7 @@ export function showAmortizationModal(
     }
 
     const modal = document.createElement('div')
+    modal.setAttribute('data-route-modal', 'true')
     modal.className =
         'fixed inset-0 bg-black bg-opacity-50 z-[60] flex items-center justify-center p-4 backdrop-blur-[2px]'
     modal.innerHTML = `
@@ -305,10 +306,17 @@ export function showAmortizationModal(
                 amortizationId: item.id,
                 allLedgers: true,
             })
-            const actualPaidSoFar = historyRecords.reduce(
-                (sum, r) => sum + r.amount,
-                0
-            )
+            const startBaseline =
+                (item.startCompletedPeriods || 0) * (item.amountPerPeriod || 0)
+            const actualPaidSoFar =
+                (historyRecords || [])
+                    .filter(r =>
+                        item.chargeMode === 'upfront'
+                            ? r.type === 'income'
+                            : true
+                    )
+                    .reduce((sum, r) => sum + (r.amount || 0), 0) +
+                startBaseline
             if (actualPaidSoFar > exactTotalToPay) {
                 message += ` <span class="text-red-500 font-bold ml-2"><i class="fa-solid fa-triangle-exclamation"></i> 已溢繳</span>`
             }

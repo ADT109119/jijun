@@ -116,6 +116,7 @@ const modalOf = id => document.getElementById(id)
 describe('SettingsPage - createSettingItem', () => {
     let app, page
     beforeEach(() => {
+        sessionStorage.clear()
         const ctx = makeApp()
         app = ctx.app
         page = new SettingsPage(app)
@@ -138,6 +139,7 @@ describe('SettingsPage - createSettingItem', () => {
 describe('SettingsPage - render() 頁面骨架', () => {
     let app, page
     beforeEach(() => {
+        sessionStorage.clear()
         const ctx = makeApp()
         app = ctx.app
         page = new SettingsPage(app)
@@ -231,6 +233,7 @@ describe('SettingsPage - render() 頁面骨架', () => {
 describe('SettingsPage - 外觀模式 UI', () => {
     let app, page
     beforeEach(() => {
+        sessionStorage.clear()
         const ctx = makeApp()
         app = ctx.app
         page = new SettingsPage(app)
@@ -387,6 +390,7 @@ describe('SettingsPage - 導覽按鈕 hash 與導覽教學', () => {
 describe('SettingsPage - showConfirmModal / showAlertModal / showInputModal', () => {
     let app, page
     beforeEach(() => {
+        sessionStorage.clear()
         const ctx = makeApp()
         app = ctx.app
         page = new SettingsPage(app)
@@ -1011,6 +1015,8 @@ describe('SettingsPage - 清除與刪除資料功能 (showDeleteDataModal)', () 
         expect(modal.textContent).toContain('清空目前帳本資料')
         expect(modal.textContent).toContain('5 筆紀錄')
         expect(modal.textContent).toContain('清除所有本機資料')
+        expect(modal.querySelector('.fa-cloud-slash')).toBeNull()
+        expect(modal.querySelector('.fa-cloud')).not.toBeNull()
         expect(modalOf('delete-cloud-data-btn').disabled).toBe(true)
     })
 

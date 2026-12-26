@@ -118,15 +118,32 @@ try {
   const pull = await get('/api/selfhost/pull', token)
   check('HTTP pull 有 1 裝置 1 變更', pull.status === 200 && JSON.parse(pull.text).devices.length === 1, pull.text)
 
+  // P0-4：跨網域 CORS Preflight (OPTIONS) 於 push / backup / shared 端點必須回 204（絕不可回 401）
+  for (const preflightPath of ['/api/selfhost/push', '/api/selfhost/backup', '/api/selfhost/shared']) {
+    const optRes = await fetch(`${base}${preflightPath}`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://jijun.the-walking-fish.com',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'Authorization, Content-Type',
+      },
+    })
+    check(
+      `HTTP OPTIONS ${preflightPath} 回傳 204 並帶 CORS 標頭`,
+      optRes.status === 204 && optRes.headers.get('access-control-allow-origin') === '*',
+      optRes.status
+    )
+  }
+
   // 405 Method Not Allowed 應附帶 CORS 標頭
-  const patchRes = await fetch(`http://127.0.0.1:${port}/api/health`, {
+  const patchRes = await fetch(`${base}/api/health`, {
     method: 'PATCH',
     headers: { Origin: 'https://jijun.the-walking-fish.com' },
   })
   check('HTTP 405 回應附帶 Access-Control-Allow-Origin', patchRes.status === 405 && patchRes.headers.get('access-control-allow-origin') === '*', patchRes.status)
 
   // 早期 401（無 auth 大於 64KB payload）應附帶 CORS 標頭
-  const bigUnauthRes = await fetch(`http://127.0.0.1:${port}/api/selfhost/push`, {
+  const bigUnauthRes = await fetch(`${base}/api/selfhost/push`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -139,7 +156,7 @@ try {
   // 畸形 Host 標頭應回 400（而非 500）
   const badHostStatus = await new Promise((resolveStatus, rejectStatus) => {
     import('node:net').then(({ createConnection }) => {
-      const sock = createConnection(port, '127.0.0.1', () => {
+      const sock = createConnection(port, 'localhost', () => {
         sock.write('GET /api/health HTTP/1.1\r\nHost: bad host@evil\r\nConnection: close\r\n\r\n')
       })
       let raw = ''

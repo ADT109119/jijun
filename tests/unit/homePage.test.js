@@ -190,4 +190,24 @@ describe('HomePage - loadBudgetWidget 與首頁月份切換連動', () => {
 
         expect(spy).toHaveBeenCalledWith('2026-05')
     })
+
+    it('destroy 應關閉預算彈窗與首頁掛載於 body 的彈窗', () => {
+        app.budgetManager.closeBudgetModal = vi.fn()
+        app.budgetManager.closeBudgetMonthPickerModal = vi.fn()
+
+        const monthPicker = document.createElement('div')
+        monthPicker.id = 'month-year-picker-modal'
+        document.body.appendChild(monthPicker)
+
+        const widgetModal = document.createElement('div')
+        widgetModal.id = 'widget-order-modal'
+        document.body.appendChild(widgetModal)
+
+        homePage.destroy()
+
+        expect(app.budgetManager.closeBudgetModal).toHaveBeenCalledTimes(1)
+        expect(app.budgetManager.closeBudgetMonthPickerModal).toHaveBeenCalledTimes(1)
+        expect(document.getElementById('month-year-picker-modal')).toBeNull()
+        expect(document.getElementById('widget-order-modal')).toBeNull()
+    })
 })

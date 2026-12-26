@@ -1,6 +1,6 @@
 {
     "name": "easy-accounting-pwa",
-    "version": "2.1.10.1",
+    "version": "2.1.10.2",
     "description": "現代化輕鬆記帳 PWA 應用程式",
     "type": "module",
     "scripts": {
@@ -12,6 +12,7 @@
         "format": "prettier --write ."
     },
     "devDependencies": {
+        "@capacitor/cli": "^8.7.1",
         "@eslint/js": "^10.0.1",
         "@playwright/test": "^1.59.1",
         "@tailwindcss/container-queries": "^0.1.1",
@@ -32,7 +33,6 @@
         "@capacitor-community/admob": "^8.5.1",
         "@capacitor/android": "^8.5.1",
         "@capacitor/app": "^8.1.1",
-        "@capacitor/cli": "^8.7.1",
         "@capacitor/core": "^8.5.0",
         "@capacitor/local-notifications": "^8.0.2",
         "@capgo/capacitor-social-login": "^8.3.39",
@@ -44,7 +44,6 @@
         "date-fns": "^4.1.0",
         "html5-qrcode": "^2.3.8",
         "idb": "^8.0.0",
-        "qrcodejs": "^1.0.0",
         "sortablejs": "^1.15.7"
     },
     "keywords": [
@@ -56,7 +55,7 @@
     "author": "ADT109119",
     "license": "MIT",
     "adConfig": {
-        "isTesting": true,
+        "isTesting": false,
         "adsenseClientId": "ca-pub-1250445032458691",
         "adsenseAdSlot": "3474478906",
         "gptRewardedAdUnitPath": "/23341410483/jijun",

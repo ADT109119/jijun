@@ -139,6 +139,7 @@ export class RateLimiter {
         /** @type {Map<string, {fails: number, windowStart: number, lockedUntil: number}>} */
         this._m = new Map()
         this._lastGc = Date.now()
+        this._saturatedUntil = 0
     }
 
     /**
@@ -149,7 +150,17 @@ export class RateLimiter {
         const now = Date.now()
         this._gc(now)
         const e = this._m.get(key)
-        if (!e) return null
+        if (!e) {
+            if (this._saturatedUntil > now) {
+                return {
+                    retryAfterSec: Math.max(
+                        1,
+                        Math.ceil((this._saturatedUntil - now) / 1000)
+                    ),
+                }
+            }
+            return null
+        }
         if (e.lockedUntil > now) {
             return { retryAfterSec: Math.ceil((e.lockedUntil - now) / 1000) }
         }
@@ -177,7 +188,11 @@ export class RateLimiter {
                         }
                     }
                     if (!evicted) {
-                        // 所有條目皆處於鎖定期內：絕不強制刪除已鎖定的條目（防攻擊者藉由灌爆容量洗白被害者鎖定狀態）
+                        // 所有條目皆處於鎖定期內：fail-closed 啟動全域退避，既不洗白已鎖條目也不放行新攻擊者
+                        this._saturatedUntil = Math.max(
+                            this._saturatedUntil,
+                            now + this.lockMs
+                        )
                         return this.max + 1
                     }
                 }
@@ -295,15 +310,33 @@ export function isPrivateOrLoopbackIp(ip) {
     return false
 }
 
+/** 以 WeakMap 綁定 Node.js 底層 TCP Socket 遠端 IP，避免透過可被偽造的 HTTP 標頭傳遞。 */
+const requestSocketIpMap = new WeakMap()
+
+/** 供 standalone Node 伺服器附加真實底層 Socket IP（外部請求無法透過標頭偽造）。 */
+export function setRequestSocketIp(request, ip) {
+    if (request && typeof ip === 'string' && ip.trim()) {
+        requestSocketIpMap.set(request, ip.trim())
+    }
+}
+
 /**
  * 取客戶端識別 key（限速用）。
- * 僅在 TRUST_PROXY=1 且底層 Socket 連線確實來自受信任的反向代理（內部私有網段或 Loopback）時，
- * 才採信反代轉發標頭（防攻擊者繞過反代直連公開埠偽造標頭繞過限速）。
- * 若直連公開埠或未啟用反代，直接採用底層真實 TCP Socket 遠端 IP。
+ * - Node standalone 模式：透過 WeakMap 取得真實底層 TCP Socket 遠端 IP；
+ *   僅在 TRUST_PROXY=1 且連線來源為受信任的私有/迴環位址時才採信反代標頭。
+ * - Cloudflare Worker 模式（無 Node Socket）：直接使用 Cloudflare 注入之 CF-Connecting-IP，
+ *   徹底杜絕偽造 X-Socket-Remote-Address 繞過限速或共用 'local' 遭全站鎖死。
  */
 export function clientIp(request) {
-    const directIp = request.headers.get('x-socket-remote-address')?.trim() || ''
-    if (process.env.TRUST_PROXY === '1') {
+    const hasProcessEnv = typeof process !== 'undefined' && !!process.env
+    // Node standalone 伺服器透過 WeakMap 寫入真實 Socket IP（並剝除外部標頭防偽造）；
+    // 僅在 Node 單元測試無 WeakMap 時相容讀取 x-socket-remote-address，Cloudflare Worker 模式絕不讀取此標頭
+    const directIp =
+        requestSocketIpMap.get(request) ||
+        (hasProcessEnv
+            ? request.headers.get('x-socket-remote-address')?.trim() || ''
+            : '')
+    if (hasProcessEnv && process.env.TRUST_PROXY === '1') {
         if (!directIp || isPrivateOrLoopbackIp(directIp)) {
             const specificHeader = process.env.TRUST_PROXY_HEADER?.toLowerCase().trim()
             if (specificHeader) {
@@ -326,16 +359,26 @@ export function clientIp(request) {
         }
     }
     if (directIp) return directIp
+    // Cloudflare Worker 環境（無 Node TCP socket）：讀取 Cloudflare 邊緣注入的 CF-Connecting-IP
+    if (!hasProcessEnv) {
+        const cfIp = request.headers.get('cf-connecting-ip')
+        if (cfIp && cfIp.trim()) return cfIp.trim()
+    }
     return 'local'
 }
 
 /** 測試用：清空所有限速器狀態。 */
 export function resetLimitersForTests() {
-    loginLimiter._m.clear()
-    lookupLimiter._m.clear()
-    registerLimiter._m.clear()
-    accountLoginLimiter._m.clear()
-    ipLoginLimiter._m.clear()
-    memberAddLimiter._m.clear()
-    oauthLimiter._m.clear()
+    for (const limiter of [
+        loginLimiter,
+        lookupLimiter,
+        registerLimiter,
+        accountLoginLimiter,
+        ipLoginLimiter,
+        memberAddLimiter,
+        oauthLimiter,
+    ]) {
+        limiter._m.clear()
+        limiter._saturatedUntil = 0
+    }
 }

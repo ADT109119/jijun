@@ -619,7 +619,7 @@ describe('LedgerManager', () => {
             ).rejects.toThrow('無效的共用帳本檔案或無讀取權限')
         })
 
-        it('新架構：透過 manifest 加入共用帳本，並記錄 sharedManifestId 與 legacySharedFileId', async () => {
+        it('新架構：透過 manifest 加入共用帳本，記錄 sharedManifestId 且不採信可寫入的 legacySharedFileId', async () => {
             mockSyncService._downloadFile.mockResolvedValue({
                 data: {
                     members: [{ deviceId: 'dev-1', ownerEmail: 'owner@test.com' }],
@@ -637,7 +637,7 @@ describe('LedgerManager', () => {
             expect(mockDataService.updateLedger).toHaveBeenCalledWith(7, {
                 isShared: true,
                 sharedManifestId: 'manifest-file-999',
-                sharedFileId: 'legacy-file-123',
+                sharedFileId: null,
                 type: 'shared',
             })
             expect(mockSyncService.ensureSharedSync).toHaveBeenCalled()
@@ -945,7 +945,10 @@ describe('LedgerManager', () => {
 
             await ledgerManager._joinSharedLedgerSelfHost('shared-uuid-1')
 
-            expect(mockSyncService.applyRemoteChanges).toHaveBeenCalledWith(snapshot)
+            expect(mockSyncService.applyRemoteChanges).toHaveBeenCalledWith(
+                snapshot,
+                { isShared: true, allowedLedgerUuid: 'shared-uuid-1' }
+            )
             const saveCalls = mockDataService.saveSetting.mock.calls
             const keysCall = saveCalls.find(c => c[0].key === 'sync_shared_applied_keys')
             expect(keysCall, 'saveSetting 應寫入 sync_shared_applied_keys').toBeTruthy()

@@ -37,26 +37,24 @@ function serviceWorkerVersionPlugin() {
                 .digest('hex')
                 .slice(0, 8)
 
-            // 解析 index.html 引用的本地首屏資源：
-            // - /assets/*（js/css/legacy 鏈，build 產物）
-            // 這些進 precache → 離線存活不依賴 HTTP cache
+            // 解析 index.html 引用的現代瀏覽器首屏資源：
+            // 排除 legacy/nomodule（data-src 與 *-legacy-*.js），避免現代 PWA 安裝多下載 2.7 MB 無用舊版腳本
             const assetUrls = new Set()
-            const refRe = /(?:src|href)="(\/[^"#][^"]*)"/g
+            const refRe = /(?<![a-zA-Z0-9-])(?:src|href)="(\/[^"#][^"]*)"/g
             let m
             while ((m = refRe.exec(indexHtml)) !== null) {
                 const url = m[1]
-                if (url.startsWith('/assets/')) {
+                if (url.startsWith('/assets/') && !url.includes('-legacy-')) {
                     assetUrls.add(url)
                 }
             }
 
-            // 本地字體 woff2（Font Awesome + @fontsource Inter/Noto Sans TC）：
-            // 被 CSS url() 引用、不在 index.html 裡，需從 dist/assets/ 掃描補進
-            // precache，讓「裝完 PWA 即可離線顯示正確字體」（woff 舊版備援不預載）。
+            // 本地字體 woff2 與關鍵離線主題：
             const assetsDir = resolve(outDir, 'assets')
             for (const f of readdirSync(assetsDir)) {
                 if (f.endsWith('.woff2')) assetUrls.add(`/assets/${f}`)
             }
+            assetUrls.add('/themes/dark.json')
 
             // 寫出 precache manifest（SW install 時 fetch 這個檔）
             writeFileSync(

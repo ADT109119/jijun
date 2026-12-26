@@ -15,6 +15,7 @@ export class HomePage {
         this.app = app
         this._loadToken = 0
         this._budgetToken = 0
+        this._widgetSortable = null
     }
 
     async render() {
@@ -361,7 +362,7 @@ export class HomePage {
                                 const netClass = g.netAmount >= 0 ? 'text-wabi-income' : 'text-wabi-expense'
                                 const dateInfo = g.dateFrom && g.dateTo ? `${g.dateFrom} ~ ${g.dateTo}` : (g.dateFrom || '尚無紀錄')
                                 return `
-                                    <a href="#records?groupId=${g.id}" class="flex items-center justify-between py-2 border-b border-wabi-border last:border-0 hover:bg-wabi-bg rounded px-2 transition-colors">
+                                    <a href="#records?groupId=${encodeURIComponent(String(g.id))}" class="flex items-center justify-between py-2 border-b border-wabi-border last:border-0 hover:bg-wabi-bg rounded px-2 transition-colors">
                                         <div class="flex-1 min-w-0">
                                             <p class="text-sm font-medium text-wabi-text-primary truncate">${escapeHTML(g.name)}</p>
                                             <p class="text-xs text-wabi-text-secondary">${g.recordCount}筆 · ${dateInfo}</p>
@@ -470,6 +471,8 @@ export class HomePage {
     }
 
     showMonthYearPickerModal(initialYear, initialMonthIndex, onApply) {
+        document.getElementById('month-year-picker-modal')?.remove()
+
         const modal = document.createElement('div')
         modal.id = 'month-year-picker-modal'
         modal.className =
@@ -550,7 +553,14 @@ export class HomePage {
     }
 
     showWidgetOrderModal() {
+        if (this._widgetSortable) {
+            this._widgetSortable.destroy()
+            this._widgetSortable = null
+        }
+        document.getElementById('widget-order-modal')?.remove()
+
         const modal = document.createElement('div')
+        modal.id = 'widget-order-modal'
         modal.className =
             'fixed inset-0 bg-black bg-opacity-50 z-[60] flex items-center justify-center p-4 animation-fade-in'
 
@@ -615,7 +625,7 @@ export class HomePage {
 
         const listEl = modal.querySelector('#widget-order-list')
 
-        const _sortableInstance = new Sortable(listEl, {
+        this._widgetSortable = new Sortable(listEl, {
             animation: 150,
             handle: '.drag-handle',
             ghostClass: 'opacity-50',
@@ -665,6 +675,10 @@ export class HomePage {
         bindEvents()
 
         const close = () => {
+            if (this._widgetSortable) {
+                this._widgetSortable.destroy()
+                this._widgetSortable = null
+            }
             modal.remove()
             // Re-render home widgets to reflect changes immediately
             this.app.pluginManager.renderHomeWidgets(
@@ -675,5 +689,27 @@ export class HomePage {
         modal
             .querySelector('#close-widget-modal')
             .addEventListener('click', close)
+    }
+
+    destroy() {
+        this._loadToken++
+        this._budgetToken++
+        if (this.app?.budgetManager) {
+            if (typeof this.app.budgetManager.closeBudgetModal === 'function') {
+                this.app.budgetManager.closeBudgetModal()
+            }
+            if (
+                typeof this.app.budgetManager.closeBudgetMonthPickerModal ===
+                'function'
+            ) {
+                this.app.budgetManager.closeBudgetMonthPickerModal()
+            }
+        }
+        if (this._widgetSortable) {
+            this._widgetSortable.destroy()
+            this._widgetSortable = null
+        }
+        document.getElementById('month-year-picker-modal')?.remove()
+        document.getElementById('widget-order-modal')?.remove()
     }
 }

@@ -1,0 +1,90 @@
+name: GitHub Release
+
+on:
+    push:
+        tags:
+            - 'v*'
+            - 'ver*'
+    workflow_dispatch:
+        inputs:
+            tag:
+                description: '要建立或更新 Release 的既有 Tag 名稱（例：v2.1.10.2）'
+                required: true
+                type: string
+
+concurrency:
+    group: github-release-${{ inputs.tag || github.ref_name }}
+    cancel-in-progress: false
+
+jobs:
+    release:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            contents: write
+
+        steps:
+            - name: Resolve target tag
+              id: target
+              env:
+                  INPUT_TAG: ${{ inputs.tag }}
+                  REF_NAME: ${{ github.ref_name }}
+              run: |
+                  TAG="${INPUT_TAG:-$REF_NAME}"
+                  TAG="${TAG#refs/tags/}"
+                  if [[ -z "$TAG" || ! "$TAG" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+                    echo "::error::無效的目標 Tag 名稱：${TAG}"
+                    exit 1
+                  fi
+                  echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+            - name: Checkout tag
+              uses: actions/checkout@v4
+              with:
+                  ref: refs/tags/${{ steps.target.outputs.tag }}
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: '22'
+
+            - name: Extract release notes from CHANGE_LOG.md / changelog.js
+              id: notes
+              env:
+                  TARGET_TAG: ${{ steps.target.outputs.tag }}
+              run: |
+                  node scripts/extract-release-notes.mjs \
+                    --tag "$TARGET_TAG" \
+                    --out release-notes.md
+
+            - name: Create or update GitHub Release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TARGET_TAG: ${{ steps.target.outputs.tag }}
+                  RELEASE_TITLE: ${{ steps.notes.outputs.title }}
+                  NOTES_FOUND: ${{ steps.notes.outputs.found }}
+                  IS_PRERELEASE: ${{ steps.notes.outputs.prerelease }}
+              run: |
+                  if gh release view "$TARGET_TAG" >/dev/null 2>&1; then
+                    echo "Release ${TARGET_TAG} 已存在，更新標題與說明..."
+                    if [[ "$NOTES_FOUND" == "true" ]]; then
+                      gh release edit "$TARGET_TAG" \
+                        --title "$RELEASE_TITLE" \
+                        --notes-file release-notes.md
+                    else
+                      gh release edit "$TARGET_TAG" \
+                        --title "$RELEASE_TITLE"
+                    fi
+                  else
+                    echo "建立新的 GitHub Release: ${TARGET_TAG}..."
+                    ARGS=(--title "$RELEASE_TITLE")
+                    if [[ "$NOTES_FOUND" == "true" ]]; then
+                      ARGS+=(--notes-file release-notes.md)
+                    else
+                      ARGS+=(--generate-notes)
+                    fi
+                    if [[ "$IS_PRERELEASE" == "true" ]]; then
+                      ARGS+=(--prerelease)
+                    fi
+                    gh release create "$TARGET_TAG" "${ARGS[@]}"
+                  fi

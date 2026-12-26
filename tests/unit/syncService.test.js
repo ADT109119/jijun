@@ -2393,6 +2393,7 @@ describe('SyncService per-device helpers', () => {
     })
 
     it('_findFileInDrive 遇 403 授權錯誤時拋出（不誤判為檔案不存在）', async () => {
+        ss.accessToken = 'tok'
         globalThis.fetch = vi
             .fn()
             .mockResolvedValue({ ok: false, status: 403 })
@@ -3405,7 +3406,7 @@ describe('SyncService pullChanges (appliedKeys 版)', () => {
     it('對方時鐘較慢的舊時間戳變更不再被丟棄', async () => {
         const past = Date.now() - 60 * 60 * 1000 // 1 小時前（模擬慢時鐘裝置）
         globalThis.fetch = vi.fn(async url => {
-            if (url.includes("name contains 'sync_log_'")) {
+            if (url.includes('spaces=appDataFolder')) {
                 return {
                     ok: true,
                     json: async () => ({
@@ -3436,7 +3437,7 @@ describe('SyncService pullChanges (appliedKeys 版)', () => {
         // 過舊的字面值時間戳會導致第二次拉取重複套用
         const change = { deviceId: 'dev_s', timestamp: Date.now() - 1000, operation: 'add', storeName: 'records', data: {} }
         globalThis.fetch = vi.fn(async url => {
-            if (url.includes("name contains 'sync_log_'")) {
+            if (url.includes('spaces=appDataFolder')) {
                 return {
                     ok: true,
                     json: async () => ({ files: [{ id: 'f1', name: 'sync_log_dev_s.json' }] }),
@@ -4190,14 +4191,14 @@ describe('SyncService _grantDevLogPermissions 權限管理與撤銷對齊', () =
         )
     })
 
-    it('當既有成員從 manifest 移除時，自動撤銷其對 DevLog 的權限', async () => {
+    it('當既有成員從 manifest 與 Drive ACL 移除時，自動撤銷其對 DevLog 的權限', async () => {
         // 先前已經授權過 member2@test.com
         await ds.saveSetting({
             key: 'sync_shared_granted_u2_my_devlog',
             value: ['member2@test.com', 'keep@test.com'],
         })
 
-        // 雲端 manifest 中 member2 已被移除，僅剩 keep@test.com
+        // 雲端 manifest 與 Drive ACL 中 member2 均已被擁有者移除，僅剩 keep@test.com
         ss._downloadFileStrict = ss._downloadFile = vi.fn(async () => ({
             data: {
                 members: [
@@ -4207,11 +4208,19 @@ describe('SyncService _grantDevLogPermissions 權限管理與撤銷對齊', () =
             },
         }))
 
-        // mock getFilePermissions
-        ss.getFilePermissions = vi.fn(async () => [
-            { id: 'perm_m2', emailAddress: 'member2@test.com', role: 'reader' },
-            { id: 'perm_keep', emailAddress: 'keep@test.com', role: 'reader' },
-        ])
+        // mock getFilePermissions：manifest ACL 不再包含 member2，而 my_devlog 仍殘留 perm_m2
+        ss.getFilePermissions = vi.fn(async fileId => {
+            if (fileId === 'mf_2') {
+                return [
+                    { id: 'perm_me', emailAddress: 'me@test.com', role: 'owner' },
+                    { id: 'perm_keep', emailAddress: 'keep@test.com', role: 'writer' },
+                ]
+            }
+            return [
+                { id: 'perm_m2', emailAddress: 'member2@test.com', role: 'reader' },
+                { id: 'perm_keep', emailAddress: 'keep@test.com', role: 'reader' },
+            ]
+        })
 
         await ss._grantDevLogPermissions('u2', 'mf_2', 'my_devlog')
 
@@ -4224,6 +4233,31 @@ describe('SyncService _grantDevLogPermissions 權限管理與撤銷對齊', () =
         ).value
         expect(saved).not.toContain('member2@test.com')
         expect(saved).toContain('keep@test.com')
+    })
+
+    it('P0-3 防護：若成員仍存在於 manifest 的 Drive ACL，僅竄改 manifest.members 不會誘導撤銷 DevLog 權限', async () => {
+        await ds.saveSetting({
+            key: 'sync_shared_granted_u2b_my_devlog',
+            value: ['victim@test.com', 'keep@test.com'],
+        })
+
+        ss._downloadFileStrict = ss._downloadFile = vi.fn(async () => ({
+            data: {
+                members: [
+                    { ownerEmail: 'me@test.com', fileId: 'my_log' },
+                    { ownerEmail: 'keep@test.com', fileId: 'log_k' },
+                ],
+            },
+        }))
+
+        ss.getFilePermissions = vi.fn(async () => [
+            { id: 'perm_v', emailAddress: 'victim@test.com', role: 'writer' },
+            { id: 'perm_keep', emailAddress: 'keep@test.com', role: 'writer' },
+        ])
+
+        await ss._grantDevLogPermissions('u2b', 'mf_2b', 'my_devlog')
+
+        expect(ss.removeFilePermission).not.toHaveBeenCalled()
     })
 
     it('manifest 下載失敗時防禦性中止，不撤銷任何既有成員權限', async () => {
@@ -5377,7 +5411,7 @@ describe('PR #69 External Code Review Hardening & Regression Tests', () => {
         it('🟡 分頁修復：markAllRemoteChangesAsPulled 支援多頁 pageToken 遍歷', async () => {
             let listCount = 0
             global.fetch = vi.fn(async url => {
-                if (url.includes("name contains 'sync_log_'")) {
+                if (url.includes('spaces=appDataFolder')) {
                     listCount++
                     if (url.includes('pageToken=token2')) {
                         return {
@@ -5915,7 +5949,7 @@ describe('PR #69 External Code Review Hardening & Regression Tests', () => {
             )
         })
 
-        it('H-B 防護：_applyUpdate 委派至 _applyUpdateWithId 時保留 options，共用帳本變更不回退至 activeLedgerId', async () => {
+        it('H-B / P0-2 防護：_applyUpdate 共用帳本變更查無目標共用帳本時 Fail-Closed 拒絕，絕不回退至 activeLedgerId', async () => {
             const existingRecord = { id: 88, uuid: 'rec-target-uuid', ledgerId: 2 }
             ds.getByUUID = vi.fn(async (store, uuid) => {
                 if (store === 'records' && uuid === 'rec-target-uuid') return existingRecord
@@ -5923,7 +5957,7 @@ describe('PR #69 External Code Review Hardening & Regression Tests', () => {
             })
             // 本地帳本清單不包含遠端變更中的 ledgerUuid
             ds.getLedgers = vi.fn(async () => [
-                { id: 1, uuid: 'personal-ledger-1' },
+                { id: 1, uuid: 'personal-ledger-1', isShared: false },
             ])
             ds.activeLedgerId = 1
             ds.updateRecord = vi.fn(async () => ({ id: 88 }))
@@ -5937,10 +5971,23 @@ describe('PR #69 External Code Review Hardening & Regression Tests', () => {
 
             await ss._applyUpdate('records', 88, remoteData, { isShared: true })
 
-            // 確保 _resolveLedgerId 收到 options.isShared: true，未匹配到時不回退至 activeLedgerId (1)
+            // P0-2 Fail-Closed：查無對應共用帳本時拒絕修改，絕不回退至 activeLedgerId (1)
+            expect(ds.updateRecord).not.toHaveBeenCalled()
+
+            // 當本地存在對應共用帳本時，應正確解析至該共用帳本 ID (2) 而非 activeLedgerId (1)
+            ds.getLedgers = vi.fn(async () => [
+                { id: 1, uuid: 'personal-ledger-1', isShared: false },
+                { id: 2, uuid: 'valid-shared-ledger-uuid', isShared: true },
+            ])
+            await ss._applyUpdate(
+                'records',
+                88,
+                { ...remoteData, ledgerUuid: 'valid-shared-ledger-uuid' },
+                { isShared: true, allowedLedgerUuid: 'valid-shared-ledger-uuid' }
+            )
             expect(ds.updateRecord).toHaveBeenCalledWith(
                 88,
-                expect.not.objectContaining({ ledgerId: 1 }),
+                expect.objectContaining({ ledgerId: 2 }),
                 true
             )
         })

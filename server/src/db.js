@@ -414,7 +414,9 @@ export class SqliteStore {
             this.db.exec('COMMIT')
             return Number(result.changes) > 0
         } catch (err) {
-            this.db.exec('ROLLBACK')
+            try {
+                this.db.exec('ROLLBACK')
+            } catch (_) {}
             throw err
         }
     }
@@ -523,23 +525,25 @@ export class SqliteStore {
     /** 依完整 UUID 或前綴查詢共用帳本列表 */
     async findSharedLedgersByPrefix(code) {
         if (!code) return []
-        if (code.length === 36) {
+        const norm = code.toLowerCase()
+        if (norm.length === 36) {
             return this.db
-                .prepare('SELECT * FROM shared_ledgers WHERE ledger_uuid = ?')
-                .all(code)
+                .prepare('SELECT * FROM shared_ledgers WHERE LOWER(ledger_uuid) = ?')
+                .all(norm)
         }
         return this.db
-            .prepare('SELECT * FROM shared_ledgers WHERE ledger_uuid LIKE ?')
-            .all(code + '%')
+            .prepare('SELECT * FROM shared_ledgers WHERE LOWER(ledger_uuid) LIKE ?')
+            .all(norm + '%')
     }
 
     /** 更新共用帳本內容（合併既有與新進 changes，以 changeKey 去重防併發覆蓋）。始終保留既有歷史。@returns {Promise<number>} modified_at */
     async updateSharedLedgerContent(ledgerUuid, content) {
+        const MAX_SHARED_LEDGER_BYTES = 20 * 1024 * 1024 // 20 MB 單一共用帳本上限防 OOM
         this.db.exec('BEGIN IMMEDIATE')
         try {
             const now = Date.now()
             const existingRow = this.db
-                .prepare('SELECT content FROM shared_ledgers WHERE ledger_uuid = ?')
+                .prepare('SELECT content FROM shared_ledgers WHERE LOWER(ledger_uuid) = LOWER(?)')
                 .get(ledgerUuid)
             let existingParsed = null
             if (existingRow && existingRow.content) {
@@ -584,11 +588,18 @@ export class SqliteStore {
                 }
             }
 
+            const serialized = JSON.stringify(mergedContent)
+            if (Buffer.byteLength(serialized, 'utf8') > MAX_SHARED_LEDGER_BYTES) {
+                const err = new Error('Shared ledger exceeds maximum size limit')
+                err.code = 'LEDGER_TOO_LARGE'
+                throw err
+            }
+
             this.db
                 .prepare(
-                    'UPDATE shared_ledgers SET content = ?, modified_at = ? WHERE ledger_uuid = ?'
+                    'UPDATE shared_ledgers SET content = ?, modified_at = ? WHERE LOWER(ledger_uuid) = LOWER(?)'
                 )
-                .run(JSON.stringify(mergedContent), now, ledgerUuid)
+                .run(serialized, now, ledgerUuid)
             this.db.exec('COMMIT')
             return now
         } catch (err) {
@@ -665,15 +676,24 @@ export class SqliteStore {
         return row?.username || `user_${userId}`
     }
 
-    /** 刪除共用帳本（含成員關係）。@returns {Promise<boolean>} */
+    /** 刪除共用帳本（含成員關係，單一原子交易）。@returns {Promise<boolean>} */
     async deleteSharedLedger(ledgerUuid) {
-        const result = this.db
-            .prepare('DELETE FROM shared_ledgers WHERE ledger_uuid = ?')
-            .run(ledgerUuid)
-        this.db
-            .prepare('DELETE FROM shared_ledger_members WHERE ledger_uuid = ?')
-            .run(ledgerUuid)
-        return Number(result.changes) > 0
+        this.db.exec('BEGIN IMMEDIATE')
+        try {
+            const result = this.db
+                .prepare('DELETE FROM shared_ledgers WHERE LOWER(ledger_uuid) = LOWER(?)')
+                .run(ledgerUuid)
+            this.db
+                .prepare('DELETE FROM shared_ledger_members WHERE LOWER(ledger_uuid) = LOWER(?)')
+                .run(ledgerUuid)
+            this.db.exec('COMMIT')
+            return Number(result.changes) > 0
+        } catch (err) {
+            try {
+                this.db.exec('ROLLBACK')
+            } catch (_) {}
+            throw err
+        }
     }
 
     /**
@@ -761,6 +781,17 @@ export class SqliteStore {
                 .prepare('UPDATE devices SET last_seen = ? WHERE device_id = ?')
                 .run(now, deviceId)
             return { ...existing, last_seen: now }
+        }
+        const MAX_DEVICES_PER_USER = 50
+        const deviceCount = Number(
+            this.db
+                .prepare('SELECT COUNT(*) AS c FROM devices WHERE user_id = ?')
+                .get(userId)?.c
+        ) || 0
+        if (deviceCount >= MAX_DEVICES_PER_USER) {
+            const err = new Error('Too many devices registered for this account')
+            err.code = 'TOO_MANY_DEVICES'
+            throw err
         }
         this.db
             .prepare(

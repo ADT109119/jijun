@@ -99,4 +99,11 @@ export class RecordsPage {
         }
         recordsListManager.init()
     }
+
+    destroy() {
+        if (this._recordsListManager) {
+            this._recordsListManager.destroy()
+            this._recordsListManager = null
+        }
+    }
 }

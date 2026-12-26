@@ -304,6 +304,7 @@ export class RecurringPage {
                 </div>
             </div>
         `
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
 
         const typeExpenseBtn = modal.querySelector(
@@ -415,6 +416,11 @@ export class RecurringPage {
                     txToEdit.nextDueDate
                         ? txToEdit.nextDueDate
                         : newStartDate
+                const rawAccVal = modal.querySelector('#recurring-account')?.value
+                const parsedAccId =
+                    rawAccVal !== undefined && rawAccVal !== ''
+                        ? parseInt(rawAccVal, 10)
+                        : NaN
                 const data = {
                     description: modal.querySelector('#recurring-desc').value,
                     amount: parseFloat(
@@ -422,12 +428,10 @@ export class RecurringPage {
                     ),
                     type: currentType,
                     category: categorySelect.value,
-                    accountId: advancedModeEnabled
-                        ? parseInt(
-                              modal.querySelector('#recurring-account').value,
-                              10
-                          )
-                        : null,
+                    accountId:
+                        advancedModeEnabled && Number.isFinite(parsedAccId)
+                            ? parsedAccId
+                            : null,
                     frequency: frequencySelect.value,
                     interval: Number(
                         modal.querySelector('#recurring-interval').value
@@ -497,21 +501,38 @@ export class RecurringPage {
                     return
                 }
 
-                if (isEdit) {
-                    await this.app.dataService.updateRecurringTransaction(
-                        txToEdit.id,
-                        {
-                            ...txToEdit,
-                            ...data,
-                        }
-                    )
-                    showToast('週期性交易已更新')
-                } else {
-                    await this.app.dataService.addRecurringTransaction(data)
-                    showToast('週期性交易已新增')
+                const saveBtn = modal.querySelector('#save-recurring-btn')
+                if (saveBtn?.disabled) return
+                if (saveBtn) saveBtn.disabled = true
+                try {
+                    if (isEdit) {
+                        await this.app.dataService.updateRecurringTransaction(
+                            txToEdit.id,
+                            {
+                                ...txToEdit,
+                                ...data,
+                            }
+                        )
+                        showToast('週期性交易已更新')
+                    } else {
+                        await this.app.dataService.addRecurringTransaction(data)
+                        showToast('週期性交易已新增')
+                    }
+                    this.render()
+                    closeModal()
+                } catch (err) {
+                    console.error('儲存週期性交易失敗:', err)
+                    showToast('儲存失敗，請稍後再試', 'error')
+                    if (saveBtn) saveBtn.disabled = false
                 }
-                this.render()
-                closeModal()
             })
+    }
+
+    destroy() {
+        if (this._recurringSortable) {
+            this._recurringSortable.destroy()
+            this._recurringSortable = null
+        }
+        document.getElementById('recurring-tx-modal')?.remove()
     }
 }

@@ -10,6 +10,9 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.view.View;
 import android.widget.RemoteViews;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Locale;
 
 public class EasyAccountingWidgetProvider extends AppWidgetProvider {
 
@@ -22,8 +25,19 @@ public class EasyAccountingWidgetProvider extends AppWidgetProvider {
 
     private void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
         SharedPreferences sharedPref = context.getSharedPreferences(WidgetStoragePlugin.PREF_NAME, Context.MODE_PRIVATE);
-        String todayExpense = sharedPref.getString("today_expense", "$0");
-        String monthBalance = sharedPref.getString("month_balance", "$0");
+        Calendar now = Calendar.getInstance();
+        String todayStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.getTime());
+        String currentYm = new SimpleDateFormat("yyyy-MM", Locale.US).format(now.getTime());
+
+        String savedTodayDate = sharedPref.getString(WidgetStoragePlugin.KEY_TODAY_EXPENSE_DATE, "");
+        String savedMonthYm = sharedPref.getString(WidgetStoragePlugin.KEY_MONTH_BALANCE_YM, "");
+
+        String todayExpense = (savedTodayDate == null || savedTodayDate.isEmpty() || todayStr.equals(savedTodayDate))
+                ? sharedPref.getString("today_expense", "$0")
+                : "$0";
+        String monthBalance = (savedMonthYm == null || savedMonthYm.isEmpty() || currentYm.equals(savedMonthYm))
+                ? sharedPref.getString("month_balance", "$0")
+                : "$0";
         String budgetProgressText = sharedPref.getString("budget_progress_text", "無預算限制");
         int budgetProgressVal = sharedPref.getInt("budget_progress_val", 0);
         String categoryBudgetStatus = sharedPref.getString("category_budget_status", "");
@@ -85,11 +99,12 @@ public class EasyAccountingWidgetProvider extends AppWidgetProvider {
     }
 
     public static void triggerUpdate(Context context) {
-        Intent intent = new Intent(context, EasyAccountingWidgetProvider.class);
-        intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
         int[] ids = AppWidgetManager.getInstance(context).getAppWidgetIds(
             new ComponentName(context, EasyAccountingWidgetProvider.class)
         );
+        if (ids == null || ids.length == 0) return;
+        Intent intent = new Intent(context, EasyAccountingWidgetProvider.class);
+        intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
         intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
         context.sendBroadcast(intent);
     }

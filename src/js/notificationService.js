@@ -155,6 +155,24 @@ export class NotificationService {
                 const { LocalNotifications } = await import(
                     '@capacitor/local-notifications'
                 )
+                const todayTrigger = new Date()
+                todayTrigger.setHours(hours, minutes, 0, 0)
+                // 若 skipToday 且今日提醒時間尚未過，使用單次 at=明日時間避免 on:{hour,minute} 當日仍觸發；
+                // 下次開啟 App 時 init() -> applyCurrentSettings() 會恢復每日循環排程
+                const shouldSkipToday =
+                    skipToday && now.getTime() <= todayTrigger.getTime()
+                const scheduleConfig = shouldSkipToday
+                    ? {
+                          at: triggerDate,
+                          allowWhileIdle: true,
+                      }
+                    : {
+                          on: { hour: hours, minute: minutes },
+                          // Android 端 LocalNotificationSchedule.isRepeating()
+                          // 只認 repeats=true，缺了它每日提醒只會觸發一次
+                          repeats: true,
+                          allowWhileIdle: true,
+                      }
                 await LocalNotifications.schedule({
                     notifications: [
                         {
@@ -162,20 +180,14 @@ export class NotificationService {
                             title: title,
                             body: body,
                             channelId: this.channelId,
-                            schedule: {
-                                on: { hour: hours, minute: minutes },
-                                // Android 端 LocalNotificationSchedule.isRepeating()
-                                // 只認 repeats=true，缺了它每日提醒只會觸發一次
-                                repeats: true,
-                                allowWhileIdle: true,
-                            },
-                            smallIcon: 'ic_stat_icon', // Make sure to define in res/drawable if using Android
+                            schedule: scheduleConfig,
+                            smallIcon: 'ic_stat_icon',
                         },
                     ],
                 })
                 console.log(
-                    '[NotificationService] Native reminder scheduled for daily at',
-                    timeStr
+                    '[NotificationService] Native reminder scheduled for',
+                    shouldSkipToday ? triggerDate.toLocaleString() : `daily at ${timeStr}`
                 )
             } catch (e) {
                 console.error(

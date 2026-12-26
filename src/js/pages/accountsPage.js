@@ -6,8 +6,11 @@ import {
     customAlert,
     customConfirm,
     isSafeIconClass,
+    isSafeHexColor,
+    isSafeBgClass,
     getSafeIconClass,
     getSafeBgColorStyle,
+    roundMoney,
 } from '../utils.js'
 import { FONT_AWESOME_ICONS } from '../fontAwesomeIcons.js'
 import { getCategoryName, getCategoryIcon } from '../categories.js'
@@ -409,6 +412,7 @@ export class AccountsPage {
                 </div>
             </div>
         `
+        modal.setAttribute('data-route-modal', 'true')
         document.body.appendChild(modal)
 
         const closeModal = () => modal.remove()
@@ -463,22 +467,24 @@ export class AccountsPage {
             if (e.target === modal) closeModal()
         })
 
-        modal
-            .querySelector('#save-adjustment-btn')
-            .addEventListener('click', async () => {
-                const actual = parseFloat(actualBalanceInput.value)
-                if (isNaN(actual)) {
-                    showToast('請輸入有效的金額', 'error')
-                    return
-                }
+        const saveAdjBtn = modal.querySelector('#save-adjustment-btn')
+        saveAdjBtn.addEventListener('click', async () => {
+            if (saveAdjBtn.disabled) return
+            const actual = parseFloat(actualBalanceInput.value)
+            if (isNaN(actual)) {
+                showToast('請輸入有效的金額', 'error')
+                return
+            }
 
-                const diff = actual - currentBalance
-                if (diff === 0) {
-                    showToast('餘額無變動')
-                    closeModal()
-                    return
-                }
+            const diff = roundMoney(actual - currentBalance)
+            if (diff === 0) {
+                showToast('餘額無變動')
+                closeModal()
+                return
+            }
 
+            saveAdjBtn.disabled = true
+            try {
                 const createRecord = modal.querySelector(
                     '#add-adjustment-record'
                 ).checked
@@ -519,7 +525,7 @@ export class AccountsPage {
                         showToast('已新增平帳紀錄')
                     }
                 } else {
-                    account.balance += diff
+                    account.balance = roundMoney((account.balance || 0) + diff)
                     await this.app.dataService.updateAccount(
                         account.id,
                         account
@@ -529,7 +535,12 @@ export class AccountsPage {
 
                 this.render()
                 closeModal()
-            })
+            } catch (err) {
+                console.error('調整餘額失敗:', err)
+                showToast('調整餘額失敗，請稍後再試', 'error')
+                saveAdjBtn.disabled = false
+            }
+        })
     }
 
     async showAccountModal(accountToEdit = null) {
@@ -936,8 +947,12 @@ export class AccountsPage {
                 )
                 customColorPickerLabel.style.backgroundColor = selectedColor
             } else {
+                const escapedColor =
+                    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                        ? CSS.escape(String(selectedColor))
+                        : String(selectedColor).replace(/["\\]/g, '\\$&')
                 const selectedBtn = document.querySelector(
-                    `.color-option[data-color="${selectedColor}"]`
+                    `.color-option[data-color="${escapedColor}"]`
                 )
                 if (selectedBtn) {
                     selectedBtn.classList.add(
@@ -949,25 +964,32 @@ export class AccountsPage {
             }
         }
 
-        modal
-            .querySelector('#save-account-btn')
-            .addEventListener('click', async () => {
-                const name = document.getElementById('account-name-input').value
-                if (!name) {
-                    showToast('請輸入帳戶名稱', 'error')
-                    return
-                }
+        const saveAccBtn = modal.querySelector('#save-account-btn')
+        saveAccBtn.addEventListener('click', async () => {
+            if (saveAccBtn.disabled) return
+            const name = document.getElementById('account-name-input').value
+            if (!name) {
+                showToast('請輸入帳戶名稱', 'error')
+                return
+            }
 
-                const selectedType = modal.querySelector(
-                    'input[name="account-type"]:checked'
-                ).value
+            const selectedType = modal.querySelector(
+                'input[name="account-type"]:checked'
+            ).value
 
-                // #SEC04 防禦深度：編輯模式下 selectedIcon 初始值取自歷史資料，
-                // 可能帶有白名單外的舊值；存檔前統一驗證，拒絕非法圖示入庫。
-                if (!isSafeIconClass(selectedIcon)) {
-                    showToast('圖示格式不正確，請重新選擇圖示', 'error')
-                    return
-                }
+            // #SEC04 / #SEC05 防禦深度：驗證圖示與色票白名單，拒絕非法值入庫
+            if (!isSafeIconClass(selectedIcon)) {
+                showToast('圖示格式不正確，請重新選擇圖示', 'error')
+                return
+            }
+            if (
+                selectedColor &&
+                !isSafeHexColor(selectedColor) &&
+                !isSafeBgClass(selectedColor)
+            ) {
+                showToast('顏色格式不正確，請重新選擇顏色', 'error')
+                return
+            }
 
                 const accountData = {
                     type: selectedType,
@@ -1028,18 +1050,28 @@ export class AccountsPage {
                     accountData.autoPayAccountUuid = null
                 }
 
-                if (isEdit) {
-                    await this.app.dataService.updateAccount(accountToEdit.id, {
-                        ...accountToEdit,
-                        ...accountData,
-                    })
-                    showToast('帳戶已更新')
-                } else {
-                    await this.app.dataService.addAccount(accountData)
-                    showToast('帳戶已新增')
+                saveAccBtn.disabled = true
+                try {
+                    if (isEdit) {
+                        await this.app.dataService.updateAccount(
+                            accountToEdit.id,
+                            {
+                                ...accountToEdit,
+                                ...accountData,
+                            }
+                        )
+                        showToast('帳戶已更新')
+                    } else {
+                        await this.app.dataService.addAccount(accountData)
+                        showToast('帳戶已新增')
+                    }
+                    this.render() // Re-render the page
+                    closeModal()
+                } catch (err) {
+                    console.error('儲存帳戶失敗:', err)
+                    showToast('儲存帳戶失敗，請稍後再試', 'error')
+                    saveAccBtn.disabled = false
                 }
-                this.render() // Re-render the page
-                closeModal()
             })
     }
 

@@ -530,7 +530,7 @@ export class SyncSettingsPage {
                     <i class="fa-solid fa-rotate"></i> 立即同步
                 </button>
                 <p class="text-xs text-wabi-text-secondary">
-                    裝置 ID: <code class="bg-wabi-bg px-1 rounded">${this.app.syncService.deviceId}</code>
+                    裝置 ID: <code class="bg-wabi-bg px-1 rounded">${escapeHTML(String(this.app.syncService.deviceId || ''))}</code>
                 </p>
             </div>
         `
@@ -621,7 +621,18 @@ export class SyncSettingsPage {
                 }
                 try {
                     await ss.setServerUrl(normalizedUrl)
-                    showToast('伺服器 URL 已儲存', 'success')
+                    const isLoopback =
+                        parsedUrl.hostname === 'localhost' ||
+                        parsedUrl.hostname === '127.0.0.1' ||
+                        parsedUrl.hostname === '::1'
+                    if (parsedUrl.protocol === 'http:' && !isLoopback) {
+                        showToast(
+                            '伺服器 URL 已儲存（警告：非本機 HTTP 連線將以明文傳輸 PIN 與憑證，強烈建議改用 HTTPS）',
+                            'warning'
+                        )
+                    } else {
+                        showToast('伺服器 URL 已儲存', 'success')
+                    }
                     await this.render()
                 } catch (err) {
                     showToast(err?.message || '儲存伺服器 URL 失敗', 'error')
@@ -998,6 +1009,7 @@ export class SyncSettingsPage {
                         .join('')
 
                     const modal = document.createElement('div')
+                    modal.dataset.routeModal = '1'
                     modal.className =
                         'fixed inset-0 z-50 flex items-end justify-center bg-black/40 animate-fade-in'
                     modal.innerHTML = `
@@ -1034,11 +1046,14 @@ export class SyncSettingsPage {
                                     return
                                 const fileId = btn.dataset.fileId
                                 closeModal(async () => {
+                                    const channelLabel = ss.isSelfHostMode()
+                                        ? '自架伺服器'
+                                        : 'Google Drive'
                                     const progressModal = showProgressModal(
                                         '雲端還原',
                                         '正在從雲端下載備份...'
                                     )
-                                    progressModal.update(10, '正在從 Google Drive 下載備份...')
+                                    progressModal.update(10, `正在從 ${channelLabel} 下載備份...`)
                                     try {
                                         const backupData =
                                             await ss.restoreFromDrive(fileId)

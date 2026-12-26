@@ -291,8 +291,8 @@ describe('GroupManager', () => {
 
             expect(result).toBe(true)
             expect(mockDataService.updateRecord).toHaveBeenCalledWith(
+                102,
                 expect.objectContaining({
-                    id: 102,
                     groupId: 'g1',
                     groupStatus: 'active',
                     ledgerId: 1,
@@ -346,8 +346,8 @@ describe('GroupManager', () => {
 
             expect(result).toBe(true)
             expect(mockDataService.updateRecord).toHaveBeenCalledWith(
+                101,
                 expect.objectContaining({
-                    id: 101,
                     groupId: null,
                     groupStatus: null,
                 })
