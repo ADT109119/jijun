@@ -4150,4 +4150,407 @@ describe('importData 進度回報與確認跳過', () => {
             }
         })
     })
+
+    describe('完整匯出／雲端備份／匯入還原一致性與外鍵重映射驗證', () => {
+        it('exportData → importData 完整保留偏好設定、分期／聯絡人／欠款外鍵重映射、釘選帳戶與本機資料', async () => {
+            const putLedger = async ledger => {
+                const tx = ds.db.transaction('ledgers', 'readwrite')
+                await tx.store.put(ledger)
+                await tx.done
+            }
+            // 1. 準備完整測試資料（含雙帳本、帳戶、信用卡自動扣款、聯絡人+頭像、欠款、分期、明細、週期、群組、預算、偏好、localStorage）
+            await putLedger({
+                id: 1,
+                uuid: 'led-full-1',
+                name: '主帳本',
+                type: 'personal',
+                createdAt: 1000,
+            })
+            const ledger2Id = await ds.addLedger({ name: '副帳本' }, true)
+
+            await ds.saveSetting({ key: 'advancedAccountModeEnabled', value: true })
+            await ds.saveSetting({ key: 'debtManagementEnabled', value: true })
+            await ds.saveSetting({ key: 'groupManagementEnabled', value: true })
+            await ds.saveSetting({ key: 'amortizationEnabled', value: true })
+            await ds.saveSetting({ key: 'calculatorModeEnabled', value: false })
+            await ds.saveSetting({ key: 'defaultRecordsPeriod', value: 'last30days' })
+            await ds.saveSetting({ key: 'lowBalanceWarningEnabled', value: true })
+            await ds.saveSetting({ key: 'calendarBillDotsEnabled', value: false })
+            await ds.saveSetting({ key: 'reminderEnabled', value: true })
+            await ds.saveSetting({ key: 'reminderTime', value: '21:30' })
+            await ds.saveSetting({ key: 'reminderCondition', value: 'no_records' })
+            await ds.saveSetting({ key: 'themeMode', value: 'dark' })
+            await ds.saveSetting({ key: 'hiddenWidgets', value: ['budget'] })
+            await ds.saveSetting({ key: 'widgetOrder', value: ['recent', 'budget'] })
+
+            const bankAccId = await ds.addAccount(
+                { name: '銀行戶', type: 'bank', balance: 50000, ledgerId: 1 },
+                true
+            )
+            const cardAccId = await ds.addAccount(
+                {
+                    name: '主力卡',
+                    type: 'credit_card',
+                    balance: 0,
+                    creditLimit: 100000,
+                    autoPayEnabled: true,
+                    autoPayAccountId: bankAccId,
+                    ledgerId: 1,
+                },
+                true
+            )
+            await ds.saveSetting({
+                key: `pinnedAccounts_1`,
+                value: [cardAccId, bankAccId],
+            })
+            await ds.saveSetting({
+                key: `recurringOrder_${ledger2Id}`,
+                value: ['r-uuid-2', 'r-uuid-1'],
+            })
+
+            const contactId = await ds.addContact(
+                { name: '王小明', ledgerId: 1 },
+                true
+            )
+            const debtId = await ds.addDebt(
+                {
+                    type: 'receivable',
+                    contactId,
+                    accountId: bankAccId,
+                    amount: 1200,
+                    date: '2026-12-20',
+                    description: '代墊聚餐',
+                    ledgerId: 1,
+                },
+                true
+            )
+            const amortId = await ds.addAmortization(
+                {
+                    name: '筆電 12 期',
+                    type: 'installment',
+                    recordType: 'expense',
+                    category: 'electronics',
+                    totalAmount: 36000,
+                    periods: 12,
+                    completedPeriods: 1,
+                    amountPerPeriod: 3000,
+                    frequency: 'monthly',
+                    startDate: '2026-12-01',
+                    nextDueDate: '2027-01-01',
+                    status: 'active',
+                    accountId: cardAccId,
+                    ledgerId: 1,
+                },
+                true
+            )
+            await ds.addRecord(
+                {
+                    type: 'expense',
+                    category: 'electronics',
+                    amount: 3000,
+                    date: '2026-12-01',
+                    description: '筆電第 1 期',
+                    accountId: cardAccId,
+                    amortizationId: amortId,
+                    ledgerId: 1,
+                },
+                true
+            )
+            await ds.addRecord(
+                {
+                    type: 'expense',
+                    category: 'food',
+                    amount: 1200,
+                    date: '2026-12-20',
+                    description: '代墊聚餐',
+                    accountId: bankAccId,
+                    debtId,
+                    contactId,
+                    ledgerId: 1,
+                },
+                true
+            )
+
+            localStorage.setItem('invoice_carrier_code', '/TEST777')
+            localStorage.setItem(
+                'quickSelectRecords',
+                JSON.stringify([
+                    {
+                        type: 'expense',
+                        categoryId: 'food',
+                        description: '拿鐵',
+                        accountId: bankAccId,
+                        count: 5,
+                    },
+                ])
+            )
+            localStorage.setItem(
+                'jijun_retirement_params',
+                JSON.stringify({ years: 25, returnPct: 5 })
+            )
+
+            // 2. 執行手動 JSON 匯出並攔截內容
+            let exportedJsonStr = null
+            const originalBlob = globalThis.Blob
+            globalThis.Blob = class extends originalBlob {
+                constructor(parts, options) {
+                    super(parts, options)
+                    if (typeof parts?.[0] === 'string') {
+                        exportedJsonStr = parts[0]
+                    }
+                }
+            }
+            try {
+                await ds.exportData()
+            } finally {
+                globalThis.Blob = originalBlob
+            }
+            expect(exportedJsonStr).toBeTruthy()
+            const exportedObj = JSON.parse(exportedJsonStr)
+            expect(exportedObj.settings.amortizationEnabled).toBe(true)
+            expect(exportedObj.settings.calculatorModeEnabled).toBe(false)
+            expect(exportedObj.settings.defaultRecordsPeriod).toBe('last30days')
+            expect(exportedObj.settings.themeMode).toBe('dark')
+            expect(exportedObj.userLocalData.invoiceCarrierCode).toBe('/TEST777')
+            expect(exportedObj.pinnedAccountsMap['pinnedAccounts_1']).toEqual([
+                cardAccId,
+                bankAccId,
+            ])
+
+            // 3. 在全新空白資料庫 + 偏移過的 ID 狀態下匯入，驗證所有外鍵皆正確重映射
+            clearMockData()
+            localStorage.clear()
+            // 先預先插入垃圾資料拉高 autoIncrement，使新 ID 必然不同於原 ID
+            await ds.addLedger({ name: '佔位1' }, true)
+            await ds.addLedger({ name: '佔位2' }, true)
+            await ds.addAccount({ name: '佔位帳戶', ledgerId: 1 }, true)
+            await ds.addContact({ name: '佔位聯絡人', ledgerId: 1 }, true)
+            await ds.addAmortization(
+                { name: '佔位分期', totalAmount: 100, periods: 2, ledgerId: 1 },
+                true
+            )
+
+            const restoreReader = stubFileReader(exportedJsonStr)
+            try {
+                const res = await ds.importData(
+                    { name: 'full_backup.json' },
+                    { skipConfirm: true }
+                )
+                expect(res.success).toBe(true)
+            } finally {
+                restoreReader()
+            }
+
+            // 4. 驗證偏好設定與 localStorage 全部還原
+            expect((await ds.getSetting('amortizationEnabled'))?.value).toBe(true)
+            expect((await ds.getSetting('calculatorModeEnabled'))?.value).toBe(false)
+            expect((await ds.getSetting('defaultRecordsPeriod'))?.value).toBe('last30days')
+            expect((await ds.getSetting('lowBalanceWarningEnabled'))?.value).toBe(true)
+            expect((await ds.getSetting('calendarBillDotsEnabled'))?.value).toBe(false)
+            expect((await ds.getSetting('reminderTime'))?.value).toBe('21:30')
+            expect((await ds.getSetting('themeMode'))?.value).toBe('dark')
+            expect((await ds.getSetting('hiddenWidgets'))?.value).toEqual(['budget'])
+            expect(localStorage.getItem('invoice_carrier_code')).toBe('/TEST777')
+            expect(JSON.parse(localStorage.getItem('jijun_retirement_params'))).toEqual({
+                years: 25,
+                returnPct: 5,
+            })
+
+            // 5. 驗證外鍵全部正確重映射至新 ID
+            const newLedgers = await ds.getLedgers()
+            const newL1 = newLedgers.find(l => l.name === '主帳本')
+            const newL2 = newLedgers.find(l => l.name === '副帳本')
+            expect(newL1).toBeDefined()
+            expect(newL2).toBeDefined()
+
+            const newAccounts = await ds.getAccounts({ allLedgers: true })
+            const newBank = newAccounts.find(a => a.name === '銀行戶')
+            const newCard = newAccounts.find(a => a.name === '主力卡')
+            expect(newCard.autoPayAccountId).toBe(newBank.id)
+
+            const newPinned = await ds.getSetting(`pinnedAccounts_${newL1.id}`)
+            expect(newPinned?.value).toEqual([newCard.id, newBank.id])
+
+            const newRecurOrder = await ds.getSetting(`recurringOrder_${newL2.id}`)
+            expect(newRecurOrder?.value).toEqual(['r-uuid-2', 'r-uuid-1'])
+
+            const newQuickSelects = JSON.parse(
+                localStorage.getItem('quickSelectRecords')
+            )
+            expect(newQuickSelects[0].accountId).toBe(newBank.id)
+
+            const newContacts = await ds.getContacts({ allLedgers: true })
+            const newContact = newContacts.find(c => c.name === '王小明')
+            const newDebts = await ds.getDebts({ allLedgers: true })
+            expect(newDebts[0].contactId).toBe(newContact.id)
+            expect(newDebts[0].accountId).toBe(newBank.id)
+
+            const newAmorts = await ds.getAmortizations({ allLedgers: true })
+            const newRecords = await ds.getRecords({ allLedgers: true })
+            const amortRec = newRecords.find(r => r.description === '筆電第 1 期')
+            expect(amortRec.amortizationId).toBe(newAmorts[0].id)
+
+            const debtRec = newRecords.find(r => r.description === '代墊聚餐')
+            expect(debtRec.contactId).toBe(newContact.id)
+            expect(debtRec.debtId).toBe(newDebts[0].id)
+        })
+
+        it('exportDataForSync（雲端備份）應納入偏好設定、頭像檔案（個人帳本）與本機常用設定，並隔離共用帳本資料', async () => {
+            const txL = ds.db.transaction('ledgers', 'readwrite')
+            await txL.store.put({
+                id: 1,
+                uuid: 'led-personal-sync',
+                name: '個人帳本',
+                isShared: false,
+                type: 'personal',
+                createdAt: 1000,
+            })
+            const sharedId = await txL.store.add({
+                uuid: 'led-shared-sync',
+                name: '共用帳本',
+                isShared: true,
+                type: 'shared',
+                createdAt: 2000,
+            })
+            await txL.done
+
+            await ds.saveSetting({ key: 'amortizationEnabled', value: true })
+            await ds.saveSetting({ key: 'defaultRecordsPeriod', value: 'week' })
+            localStorage.setItem('invoice_carrier_code', '/CLOUD88')
+
+            const avatarId1 = await ds.addFile({
+                name: 'p1.png',
+                type: 'image/png',
+                data: new Blob(['personal-avatar'], { type: 'image/png' }),
+            })
+            const avatarIdShared = await ds.addFile({
+                name: 's1.png',
+                type: 'image/png',
+                data: new Blob(['shared-avatar'], { type: 'image/png' }),
+            })
+            await ds.addContact(
+                { name: '個人聯絡人', avatarFileId: avatarId1, ledgerId: 1 },
+                true
+            )
+            await ds.addContact(
+                { name: '共用聯絡人', avatarFileId: avatarIdShared, ledgerId: sharedId },
+                true
+            )
+
+            const cloudBackup = await ds.exportDataForSync()
+            expect(cloudBackup.ledgers.map(l => l.name)).toEqual(['個人帳本'])
+            expect(cloudBackup.settings.amortizationEnabled).toBe(true)
+            expect(cloudBackup.settings.defaultRecordsPeriod).toBe('week')
+            expect(cloudBackup.userLocalData.invoiceCarrierCode).toBe('/CLOUD88')
+            expect(Array.isArray(cloudBackup.files)).toBe(true)
+            expect(cloudBackup.files.length).toBe(1)
+            expect(cloudBackup.files[0].id).toBe(avatarId1)
+            expect(cloudBackup.files[0].dataUrl).toMatch(/^data:image\/png;base64,/)
+        })
+    })
+
+    describe('使用者資料刪除（clearLedgerData / clearAllLocalData）', () => {
+        it('clearLedgerData 僅清空目標帳本交易資料，保留其他帳本與帳戶／分類／預算設定', async () => {
+            const txL = ds.db.transaction('ledgers', 'readwrite')
+            await txL.store.put({
+                id: 1,
+                uuid: 'led-del-1',
+                name: '帳本一',
+                type: 'personal',
+                createdAt: 1000,
+            })
+            await txL.done
+            const ledger2Id = await ds.addLedger({ name: '帳本二' }, true)
+            const acc1 = await ds.addAccount(
+                { name: '現金', type: 'cash', balance: 500, ledgerId: 1 },
+                true
+            )
+            await ds.addRecord(
+                { type: 'expense', category: 'food', amount: 100, date: '2026-12-25', accountId: acc1, ledgerId: 1 },
+                true
+            )
+            await ds.addRecord(
+                { type: 'expense', category: 'food', amount: 250, date: '2026-12-25', ledgerId: ledger2Id },
+                true
+            )
+            await ds.addDebt(
+                { type: 'receivable', contactId: 1, amount: 300, date: '2026-12-25', ledgerId: 1 },
+                true
+            )
+            await ds.saveGroupMeta({ id: 'grp-1', name: '聚餐', ledgerId: 1 }, true)
+            await ds.saveSetting({ key: 'budget_settings_1', value: { monthlyBudget: 10000 } })
+
+            const summaryBefore = await ds.getLedgerDataSummary(1)
+            expect(summaryBefore.records).toBe(1)
+            expect(summaryBefore.debts).toBe(1)
+            expect(summaryBefore.groups).toBe(1)
+
+            const res = await ds.clearLedgerData(1)
+            expect(res.deletedCounts.records).toBe(1)
+            expect(res.deletedCounts.debts).toBe(1)
+            expect(res.deletedCounts.groupMeta).toBe(1)
+
+            // 帳本一交易清空，但帳本二紀錄、帳本一帳戶與預算皆保留
+            expect((await ds.getRecords({ ledgerId: 1 })).length).toBe(0)
+            expect((await ds.getDebts({ ledgerId: 1 })).length).toBe(0)
+            expect((await ds.getAllGroupMeta(1)).length).toBe(0)
+            expect((await ds.getRecords({ ledgerId: ledger2Id })).length).toBe(1)
+            expect((await ds.getAccounts({ ledgerId: 1 })).length).toBe(1)
+            expect((await ds.getSetting('budget_settings_1'))?.value?.monthlyBudget).toBe(10000)
+
+            // 同步日誌應記錄刪除動作供跨裝置同步
+            const logs = await ds.db.getAll('sync_log')
+            expect(logs.some(l => l.operation === 'delete' && l.storeName === 'records')).toBe(true)
+        })
+
+        it('clearAllLocalData 清空全部 14 張資料表與 localStorage 鍵並重建預設帳本 id=1', async () => {
+            const txL = ds.db.transaction('ledgers', 'readwrite')
+            await txL.store.put({
+                id: 1,
+                uuid: 'led-old-1',
+                name: '舊主帳本',
+                type: 'personal',
+                createdAt: 1000,
+            })
+            await txL.done
+            await ds.addLedger({ name: '額外帳本' }, true)
+            await ds.addAccount({ name: '銀行', type: 'bank', ledgerId: 1 }, true)
+            await ds.addRecord(
+                { type: 'expense', category: 'food', amount: 99, date: '2026-12-25', ledgerId: 1 },
+                true
+            )
+            await ds.saveSetting({ key: 'advancedAccountModeEnabled', value: true })
+            await ds.saveSetting({ key: 'budget_settings_1', value: { monthlyBudget: 5000 } })
+
+            localStorage.setItem('monthlyBudget_1', '5000')
+            localStorage.setItem('invoice_carrier_code', '/ABC1234')
+            localStorage.setItem('quickSelectRecords', '[{"description":"咖啡"}]')
+            localStorage.setItem('jijun_retirement_params', '{"years":30}')
+            localStorage.setItem('app-last-seen-version', '2.2.0.0')
+
+            const result = await ds.clearAllLocalData()
+            expect(result.cleared).toBe(true)
+
+            expect((await ds.getRecords({ allLedgers: true })).length).toBe(0)
+            expect((await ds.getAccounts({ allLedgers: true })).length).toBe(0)
+            expect(await ds.getSetting('advancedAccountModeEnabled')).toBeFalsy()
+            expect(await ds.getSetting('budget_settings_1')).toBeFalsy()
+
+            // 重建乾淨預設帳本 id=1，並重置 activeLedgerId=1
+            const ledgers = await ds.getLedgers()
+            expect(ledgers.length).toBe(1)
+            expect(ledgers[0].id).toBe(1)
+            expect(ledgers[0].name).toBe('預設帳本')
+            expect(ledgers[0].uuid).not.toBe('led-old-1')
+            expect(ds.activeLedgerId).toBe(1)
+
+            // 應用資料 localStorage 已清除，但版本標記保留避免誤彈版本更新視窗
+            expect(localStorage.getItem('monthlyBudget_1')).toBeNull()
+            expect(localStorage.getItem('invoice_carrier_code')).toBeNull()
+            expect(localStorage.getItem('quickSelectRecords')).toBeNull()
+            expect(localStorage.getItem('jijun_retirement_params')).toBeNull()
+            expect(localStorage.getItem('activeLedgerId')).toBe('1')
+            expect(localStorage.getItem('app-last-seen-version')).toBe('2.2.0.0')
+        })
+    })
 })

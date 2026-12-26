@@ -2,6 +2,7 @@ import {
     showToast,
     customConfirm,
     showProgressModal,
+    closeModalWithAnimation,
     escapeHTML,
     getSafeIconClass,
     showInputModal as openInputModal,
@@ -192,9 +193,23 @@ export class SettingsPage {
                         <h3 class="text-wabi-primary text-base font-bold px-4 pb-2 pt-4">資料管理</h3>
                         ${this.createSettingItem('fa-solid fa-book-bookmark', '帳本管理', 'manage-ledgers-btn', '切換、建立或管理多人共用帳本')}
                         ${this.createSettingItem('fa-solid fa-cloud', '雲端備份&同步', 'cloud-sync-btn', 'Google Drive 與自架伺服器同步設定')}
-                        ${this.createSettingItem('fa-solid fa-download', '匯出資料', 'export-data-btn', '備份收支紀錄與帳戶設定為 JSON')}
+                        ${this.createSettingItem('fa-solid fa-download', '匯出資料', 'export-data-btn', '備份所有帳本、紀錄、設定與偏好為 JSON')}
                         ${this.createSettingItem('fa-solid fa-upload', '匯入資料', 'import-data-btn', '從備份檔案還原資料')}
                         <input type="file" id="import-file-input" accept=".json" class="hidden">
+                        <button id="delete-data-btn" class="w-full flex items-center gap-3.5 bg-transparent px-4 min-h-14 py-3 justify-between hover:bg-wabi-expense/5 active:bg-wabi-expense/10 text-left transition-colors cursor-pointer">
+                            <div class="flex items-center gap-3.5 flex-1 min-w-0">
+                                <div class="text-wabi-expense flex items-center justify-center rounded-xl bg-wabi-expense/10 shrink-0 size-10">
+                                    <i class="fa-solid fa-trash-can"></i>
+                                </div>
+                                <div class="flex-1 min-w-0">
+                                    <p class="text-wabi-expense text-base font-medium leading-snug">清除與刪除資料</p>
+                                    <p class="text-xs text-wabi-text-secondary leading-relaxed mt-0.5">清空目前帳本、恢復原廠設定或刪除雲端備份</p>
+                                </div>
+                            </div>
+                            <div class="shrink-0 text-wabi-text-secondary/70 ml-2">
+                                <i class="fa-solid fa-chevron-right text-sm"></i>
+                            </div>
+                        </button>
                     </div>
 
                     <!-- 5. 實驗室 (Lab) -->
@@ -413,6 +428,13 @@ export class SettingsPage {
                 // Show export options dialog
                 await this.showExportOptionsModal()
             })
+
+        const deleteDataBtn = document.getElementById('delete-data-btn')
+        if (deleteDataBtn) {
+            deleteDataBtn.addEventListener('click', async () => {
+                await this.showDeleteDataModal()
+            })
+        }
 
         const importFileInput = document.getElementById('import-file-input')
         document
@@ -888,11 +910,13 @@ export class SettingsPage {
         const modal = document.createElement('div')
         modal.id = 'export-options-modal'
         modal.className =
-            'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
+            'fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4 animate-fade-in'
+        modal.setAttribute('role', 'dialog')
+        modal.setAttribute('aria-modal', 'true')
         modal.innerHTML = `
-            <div class="bg-wabi-bg rounded-lg max-w-sm w-full p-6">
+            <div class="bg-wabi-bg border border-wabi-border rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-modal-pop">
                 <h3 class="text-lg font-bold text-wabi-primary mb-4">匯出資料選項</h3>
-                <div class="space-y-3 mb-6">
+                <div class="space-y-3 mb-4">
                     <label class="flex items-center gap-3 p-3 bg-wabi-surface rounded-lg border border-wabi-border cursor-pointer">
                         <input type="checkbox" id="export-records" checked class="w-5 h-5 rounded border-wabi-border text-wabi-primary focus:ring-wabi-primary">
                         <div>
@@ -920,7 +944,7 @@ export class SettingsPage {
                         <input type="checkbox" id="export-debts" checked class="w-5 h-5 rounded border-wabi-border text-wabi-primary focus:ring-wabi-primary">
                         <div>
                             <p class="font-medium text-wabi-text-primary">欠款資料</p>
-                            <p class="text-xs text-wabi-text-secondary">聯絡人及欠款紀錄</p>
+                            <p class="text-xs text-wabi-text-secondary">聯絡人、頭像及欠款紀錄</p>
                         </div>
                     </label>
                     `
@@ -930,15 +954,18 @@ export class SettingsPage {
                         <input type="checkbox" id="export-categories" checked class="w-5 h-5 rounded border-wabi-border text-wabi-primary focus:ring-wabi-primary">
                         <div>
                             <p class="font-medium text-wabi-text-primary">自訂分類</p>
-                            <p class="text-xs text-wabi-text-secondary">自訂的收支分類</p>
+                            <p class="text-xs text-wabi-text-secondary">自訂分類、排序與隱藏設定</p>
                         </div>
                     </label>
                 </div>
+                <p class="text-xs text-wabi-text-secondary leading-relaxed mb-5 px-1">
+                    <i class="fa-solid fa-circle-info mr-1 text-wabi-primary"></i>所有帳本、預算、週期／分期計畫、群組與系統偏好設定皆會一併完整備份。
+                </p>
                 <div class="flex space-x-3">
-                    <button id="confirm-export-btn" class="flex-1 bg-wabi-primary hover:bg-wabi-primary-hover text-wabi-surface font-bold py-3 rounded-lg transition-colors shadow-sm">
+                    <button id="confirm-export-btn" class="flex-1 bg-wabi-primary hover:bg-wabi-primary-hover text-wabi-surface font-bold py-3 rounded-xl transition-colors shadow-sm">
                         <i class="fa-solid fa-download mr-2"></i>匯出
                     </button>
-                    <button id="cancel-export-btn" class="px-6 bg-wabi-surface border border-wabi-border hover:bg-wabi-bg text-wabi-text-primary py-3 rounded-lg transition-colors">
+                    <button id="cancel-export-btn" class="px-6 bg-wabi-surface border border-wabi-border hover:bg-wabi-bg text-wabi-text-primary py-3 rounded-xl transition-colors">
                         取消
                     </button>
                 </div>
@@ -947,7 +974,8 @@ export class SettingsPage {
 
         document.body.appendChild(modal)
 
-        const closeModal = () => modal.remove()
+        const closeModal = () =>
+            closeModalWithAnimation(modal, modal.firstElementChild)
 
         modal
             .querySelector('#cancel-export-btn')
@@ -981,6 +1009,432 @@ export class SettingsPage {
                     showToast('資料匯出失敗', 'error')
                 }
             })
+    }
+
+    /**
+     * 顯示「清除與刪除資料」分級選擇彈窗（清空目前帳本 / 清除所有本機資料 / 刪除雲端資料）
+     */
+    async showDeleteDataModal() {
+        document.getElementById('delete-data-modal')?.remove()
+
+        const activeLedger = this.app.ledgerManager?.getActiveLedger?.()
+        const ledgerName = activeLedger?.name || '預設帳本'
+        const summary =
+            (await this.app.dataService
+                ?.getLedgerDataSummary?.()
+                .catch(() => null)) || {
+                records: 0,
+                debts: 0,
+                groups: 0,
+                recurring: 0,
+                amortizations: 0,
+                total: 0,
+            }
+
+        const isCloudSignedIn = !!this.app.syncService?.isSignedIn?.()
+        const isSelfHost = !!this.app.syncService?.isSelfHostMode?.()
+        const cloudChannelName = isSelfHost ? '自架伺服器' : 'Google Drive'
+        const hasAiModel = !!this.app.aiService?.isModelDownloaded?.()
+
+        const summaryParts = []
+        if (summary.records > 0) summaryParts.push(`${summary.records} 筆紀錄`)
+        if (summary.debts > 0) summaryParts.push(`${summary.debts} 筆欠款`)
+        if (summary.groups > 0) summaryParts.push(`${summary.groups} 個群組`)
+        if (summary.recurring > 0)
+            summaryParts.push(`${summary.recurring} 筆週期`)
+        if (summary.amortizations > 0)
+            summaryParts.push(`${summary.amortizations} 筆分期`)
+        const summaryText =
+            summaryParts.length > 0
+                ? `目前包含：${summaryParts.join('、')}`
+                : '目前此帳本尚無交易紀錄'
+
+        const modal = document.createElement('div')
+        modal.id = 'delete-data-modal'
+        modal.className =
+            'fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in'
+        modal.setAttribute('role', 'dialog')
+        modal.setAttribute('aria-modal', 'true')
+        modal.setAttribute('aria-labelledby', 'delete-data-modal-title')
+        modal.innerHTML = `
+            <div class="add-modal-sheet bg-wabi-bg border border-wabi-border rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
+                <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-wabi-border/60 shrink-0">
+                    <span id="delete-data-modal-title" class="font-bold text-base text-wabi-expense flex items-center gap-2">
+                        <span class="size-7 rounded-lg bg-wabi-expense/15 text-wabi-expense flex items-center justify-center text-sm"><i class="fa-solid fa-trash-can"></i></span>
+                        <span>清除與刪除資料</span>
+                    </span>
+                    <button type="button" id="close-delete-data-modal-x" class="size-8 flex items-center justify-center rounded-full text-wabi-text-secondary hover:text-wabi-primary hover:bg-wabi-surface transition-colors" aria-label="關閉刪除資料視窗">
+                        <i class="fa-solid fa-xmark text-lg"></i>
+                    </button>
+                </div>
+
+                <div class="p-4 overflow-y-auto space-y-3.5 flex-1">
+                    <!-- 建議先備份提示 -->
+                    <div class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center justify-between gap-3">
+                        <div class="flex items-start gap-2 min-w-0">
+                            <i class="fa-solid fa-shield-halved text-amber-600 mt-0.5 shrink-0"></i>
+                            <p class="text-xs text-amber-800 dark:text-amber-200 leading-relaxed">刪除操作無法復原，建議先匯出一份 JSON 備份檔案。</p>
+                        </div>
+                        <button type="button" id="delete-modal-export-first-btn" class="px-2.5 py-1.5 text-xs font-semibold bg-wabi-surface border border-amber-500/40 text-amber-700 dark:text-amber-300 rounded-lg hover:bg-amber-500/10 transition-colors shrink-0 whitespace-nowrap">
+                            先匯出備份
+                        </button>
+                    </div>
+
+                    <!-- 選項 1：清空目前帳本 -->
+                    <div class="p-4 bg-wabi-surface border border-wabi-border rounded-xl space-y-2.5">
+                        <div class="flex items-start gap-3">
+                            <div class="size-9 rounded-lg bg-amber-500/15 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
+                                <i class="fa-solid fa-broom"></i>
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <p class="font-bold text-sm text-wabi-text-primary">清空目前帳本資料</p>
+                                <p class="text-xs text-wabi-text-secondary mt-0.5 leading-relaxed">
+                                    刪除「${escapeHTML(ledgerName)}」內所有收支紀錄、欠款、群組、週期交易與分期計畫；保留帳本、帳戶、聯絡人、分類與偏好設定。
+                                </p>
+                                <p class="text-[11px] text-wabi-text-secondary/80 mt-1">${escapeHTML(summaryText)}</p>
+                            </div>
+                        </div>
+                        <button type="button" id="clear-current-ledger-btn" class="w-full py-2 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors">
+                            清空「${escapeHTML(ledgerName)}」資料
+                        </button>
+                    </div>
+
+                    <!-- 選項 2：清除所有本機資料（恢復原廠設定） -->
+                    <div class="p-4 bg-wabi-surface border border-wabi-expense/35 rounded-xl space-y-2.5">
+                        <div class="flex items-start gap-3">
+                            <div class="size-9 rounded-lg bg-wabi-expense/15 text-wabi-expense flex items-center justify-center shrink-0 mt-0.5">
+                                <i class="fa-solid fa-triangle-exclamation"></i>
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <p class="font-bold text-sm text-wabi-expense">清除所有本機資料（恢復原廠設定）</p>
+                                <p class="text-xs text-wabi-text-secondary mt-0.5 leading-relaxed">
+                                    永久刪除本裝置上所有帳本、紀錄、帳戶、欠款、聯絡人、分類、預算、附件、主題與擴充功能，並自動登出雲端同步。
+                                </p>
+                            </div>
+                        </div>
+                        ${
+                            hasAiModel
+                                ? `
+                        <label class="flex items-center gap-2 pt-1 text-xs text-wabi-text-secondary cursor-pointer">
+                            <input type="checkbox" id="delete-ai-model-checkbox" checked class="w-4 h-4 rounded border-wabi-border text-wabi-expense focus:ring-wabi-expense">
+                            <span>同時刪除已下載的離線 AI 模型檔（釋放裝置空間）</span>
+                        </label>
+                        `
+                                : ''
+                        }
+                        <button type="button" id="reset-all-local-data-btn" class="w-full py-2 text-xs font-bold text-white bg-wabi-expense hover:opacity-90 rounded-lg transition-opacity">
+                            清除所有本機資料
+                        </button>
+                    </div>
+
+                    <!-- 選項 3：刪除雲端備份與同步資料 -->
+                    <div class="p-4 bg-wabi-surface border border-wabi-border rounded-xl space-y-2.5 ${isCloudSignedIn ? '' : 'opacity-65'}">
+                        <div class="flex items-start gap-3">
+                            <div class="size-9 rounded-lg bg-wabi-primary/10 text-wabi-primary flex items-center justify-center shrink-0 mt-0.5">
+                                <i class="fa-solid fa-cloud-slash"></i>
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <p class="font-bold text-sm text-wabi-text-primary">刪除雲端備份與同步資料</p>
+                                <p class="text-xs text-wabi-text-secondary mt-0.5 leading-relaxed">
+                                    ${
+                                        isCloudSignedIn
+                                            ? `刪除您目前連結的 ${escapeHTML(cloudChannelName)} 中所有個人備份檔與同步日誌（不影響本機資料；共用帳本請至帳本管理個別處理）。`
+                                            : '目前未登入 Google Drive 或自架伺服器，無雲端資料可刪除。'
+                                    }
+                                </p>
+                            </div>
+                        </div>
+                        ${
+                            isCloudSignedIn
+                                ? `
+                        <label class="flex items-center gap-2 pt-1 text-xs text-wabi-text-secondary cursor-pointer">
+                            <input type="checkbox" id="delete-cloud-signout-checkbox" checked class="w-4 h-4 rounded border-wabi-border text-wabi-expense focus:ring-wabi-expense">
+                            <span>刪除後同步登出雲端帳號（避免自動同步立即重新上傳）</span>
+                        </label>
+                        <button type="button" id="delete-cloud-data-btn" class="w-full py-2 text-xs font-bold text-wabi-expense bg-wabi-expense/10 hover:bg-wabi-expense/20 border border-wabi-expense/30 rounded-lg transition-colors">
+                            刪除 ${escapeHTML(cloudChannelName)} 雲端資料
+                        </button>
+                        `
+                                : `
+                        <button type="button" id="delete-cloud-data-btn" disabled class="w-full py-2 text-xs font-medium text-wabi-text-secondary bg-wabi-bg border border-wabi-border rounded-lg cursor-not-allowed">
+                            尚未登入雲端同步
+                        </button>
+                        `
+                        }
+                    </div>
+                </div>
+
+                <div class="modal-safe-bottom px-5 py-3.5 border-t border-wabi-border/60 bg-wabi-bg shrink-0">
+                    <button type="button" id="close-delete-data-modal-btn" class="w-full py-2.5 bg-wabi-surface border border-wabi-border text-wabi-text-primary font-medium text-sm rounded-xl hover:bg-wabi-border/40 transition-colors">
+                        關閉
+                    </button>
+                </div>
+            </div>
+        `
+
+        document.body.appendChild(modal)
+
+        const onEscape = e => {
+            if (e.key === 'Escape') closeModal()
+        }
+        document.addEventListener('keydown', onEscape)
+
+        const closeModal = onComplete => {
+            document.removeEventListener('keydown', onEscape)
+            closeModalWithAnimation(modal, modal.firstElementChild, onComplete)
+        }
+
+        modal
+            .querySelector('#close-delete-data-modal-x')
+            .addEventListener('click', () => closeModal())
+        modal
+            .querySelector('#close-delete-data-modal-btn')
+            .addEventListener('click', () => closeModal())
+        modal.addEventListener('click', e => {
+            if (e.target === modal) closeModal()
+        })
+
+        // 快捷：先匯出備份
+        modal
+            .querySelector('#delete-modal-export-first-btn')
+            ?.addEventListener('click', () => {
+                closeModal(() => {
+                    this.showExportOptionsModal()
+                })
+            })
+
+        // 動作 1：清空目前帳本資料
+        modal
+            .querySelector('#clear-current-ledger-btn')
+            ?.addEventListener('click', () => {
+                this.showConfirmModal(
+                    `確定要清空帳本「${ledgerName}」的所有交易資料嗎？（${summaryText}）此操作無法復原。`,
+                    async () => {
+                        try {
+                            await this.app.dataService.clearLedgerData()
+                            await this.app.reloadAppData?.()
+                            try {
+                                const { updateAndroidWidget } = await import(
+                                    '../widgetHelper.js'
+                                )
+                                await updateAndroidWidget(
+                                    this.app.dataService,
+                                    this.app.budgetManager
+                                )
+                            } catch (_) {}
+                            closeModal()
+                            showToast(`已清空「${ledgerName}」的交易資料`, 'success')
+                        } catch (error) {
+                            console.error('清空帳本資料失敗:', error)
+                            showToast('清空帳本資料失敗', 'error')
+                        }
+                    }
+                )
+            })
+
+        // 動作 2：清除所有本機資料（恢復原廠設定，需輸入「刪除」二次確認）
+        modal
+            .querySelector('#reset-all-local-data-btn')
+            ?.addEventListener('click', () => {
+                const deleteAiModel =
+                    modal.querySelector('#delete-ai-model-checkbox')?.checked ??
+                    false
+                this.showTypedDangerConfirmModal({
+                    title: '確定要清除所有本機資料？',
+                    message:
+                        '這將永久刪除本裝置上所有的帳本、收支紀錄、帳戶、欠款、聯絡人、分類、預算、附件、外觀主題與擴充功能，並登出雲端同步。此操作無法復原。',
+                    confirmWord: '刪除',
+                    confirmButtonText: '永久清除所有本機資料',
+                    onConfirm: async () => {
+                        const progress = showProgressModal(
+                            '清除本機資料',
+                            '正在清理資料...'
+                        )
+                        try {
+                            if (this.app.syncService?.isSignedIn?.()) {
+                                progress.update(20, '正在登出雲端同步...')
+                                await this.app.syncService.signOut()
+                            }
+                            if (
+                                deleteAiModel &&
+                                typeof this.app.aiService?.deleteModel ===
+                                    'function'
+                            ) {
+                                progress.update(45, '正在刪除離線 AI 模型...')
+                                await this.app.aiService
+                                    .deleteModel()
+                                    .catch(() => {})
+                            }
+                            progress.update(70, '正在清空本機資料庫...')
+                            await this.app.dataService.clearAllLocalData()
+                            if (this.app.quickSelectManager) {
+                                this.app.quickSelectManager.records = []
+                            }
+                            try {
+                                const { updateAndroidWidget } = await import(
+                                    '../widgetHelper.js'
+                                )
+                                await updateAndroidWidget(
+                                    this.app.dataService,
+                                    this.app.budgetManager
+                                )
+                            } catch (_) {}
+                            progress.update(100, '所有本機資料已清除！')
+                            closeModal()
+                            setTimeout(() => {
+                                progress.close(() => {
+                                    showToast(
+                                        '已清除所有本機資料，正在重新啟動...',
+                                        'success'
+                                    )
+                                    window.location.hash = '#home'
+                                    setTimeout(
+                                        () => window.location.reload(),
+                                        300
+                                    )
+                                })
+                            }, 350)
+                        } catch (error) {
+                            progress.close()
+                            console.error('清除本機資料失敗:', error)
+                            showToast(
+                                '清除本機資料失敗：' +
+                                    (error?.message || '未知錯誤'),
+                                'error'
+                            )
+                        }
+                    },
+                })
+            })
+
+        // 動作 3：刪除雲端備份與同步資料（需輸入「刪除」二次確認）
+        if (isCloudSignedIn) {
+            modal
+                .querySelector('#delete-cloud-data-btn')
+                ?.addEventListener('click', () => {
+                    const shouldSignOut =
+                        modal.querySelector('#delete-cloud-signout-checkbox')
+                            ?.checked ?? true
+                    this.showTypedDangerConfirmModal({
+                        title: `確定要刪除 ${cloudChannelName} 雲端資料？`,
+                        message: `這將永久刪除您在 ${cloudChannelName} 上的所有個人備份與同步日誌（不影響本機資料）。此操作無法復原。`,
+                        confirmWord: '刪除',
+                        confirmButtonText: '永久刪除雲端資料',
+                        onConfirm: async () => {
+                            const progress = showProgressModal(
+                                '刪除雲端資料',
+                                `正在清除 ${cloudChannelName} 上的備份與同步資料...`
+                            )
+                            try {
+                                progress.update(40, '正在刪除雲端檔案...')
+                                const res =
+                                    await this.app.syncService.deleteAllCloudData()
+                                if (shouldSignOut) {
+                                    progress.update(80, '正在登出雲端帳號...')
+                                    await this.app.syncService.signOut()
+                                }
+                                progress.update(100, '雲端資料已刪除！')
+                                const countLabel =
+                                    res?.provider === 'gdrive'
+                                        ? `共刪除 ${res.deletedFiles || 0} 個雲端檔案`
+                                        : `已清除 ${res?.deletedBackups || 0} 份雲端備份與同步日誌`
+                                closeModal()
+                                setTimeout(() => {
+                                    progress.close(() => {
+                                        showToast(
+                                            `雲端資料已刪除（${countLabel}）`,
+                                            'success'
+                                        )
+                                    })
+                                }, 300)
+                            } catch (error) {
+                                progress.close()
+                                console.error('刪除雲端資料失敗:', error)
+                                showToast(
+                                    '刪除雲端資料失敗：' +
+                                        (error?.message || '未知錯誤'),
+                                    'error'
+                                )
+                            }
+                        },
+                    })
+                })
+        }
+    }
+
+    /**
+     * 高風險不可逆刪除二次確認彈窗（需輸入指定確認詞才解鎖確定按鈕）
+     */
+    showTypedDangerConfirmModal({
+        title,
+        message,
+        confirmWord = '刪除',
+        confirmButtonText = '確定刪除',
+        onConfirm,
+    }) {
+        document.getElementById('typed-danger-confirm-modal')?.remove()
+        const modal = document.createElement('div')
+        modal.id = 'typed-danger-confirm-modal'
+        modal.className =
+            'fixed inset-0 bg-black/60 backdrop-blur-[2px] z-[70] flex items-center justify-center p-4 animate-fade-in'
+        modal.setAttribute('role', 'dialog')
+        modal.setAttribute('aria-modal', 'true')
+        modal.innerHTML = `
+            <div class="bg-wabi-bg border border-wabi-border rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-modal-pop">
+                <div class="size-12 bg-wabi-expense/15 rounded-full flex items-center justify-center mx-auto mb-3">
+                    <i class="fa-solid fa-triangle-exclamation text-2xl text-wabi-expense"></i>
+                </div>
+                <h3 class="text-lg font-bold text-wabi-expense text-center mb-2">${escapeHTML(title)}</h3>
+                <p class="text-xs text-wabi-text-secondary leading-relaxed text-center mb-4">${escapeHTML(message)}</p>
+                <div class="mb-5">
+                    <label for="danger-confirm-input" class="block text-xs font-medium text-wabi-text-primary mb-1.5">
+                        請輸入「<strong class="text-wabi-expense">${escapeHTML(confirmWord)}</strong>」以確認操作
+                    </label>
+                    <input type="text" id="danger-confirm-input" autocomplete="off" placeholder="輸入 ${escapeHTML(confirmWord)}"
+                        class="w-full px-3 py-2.5 bg-wabi-surface border border-wabi-border rounded-xl text-sm text-wabi-text-primary focus:outline-none focus:border-wabi-expense">
+                </div>
+                <div class="flex gap-3">
+                    <button type="button" id="danger-confirm-cancel" class="px-5 py-2.5 bg-wabi-surface border border-wabi-border hover:bg-wabi-bg text-wabi-text-primary text-sm font-medium rounded-xl transition-colors">
+                        取消
+                    </button>
+                    <button type="button" id="danger-confirm-ok" disabled class="flex-1 py-2.5 bg-wabi-expense text-white text-sm font-bold rounded-xl opacity-40 cursor-not-allowed transition-opacity">
+                        ${escapeHTML(confirmButtonText)}
+                    </button>
+                </div>
+            </div>
+        `
+        document.body.appendChild(modal)
+
+        const input = modal.querySelector('#danger-confirm-input')
+        const okBtn = modal.querySelector('#danger-confirm-ok')
+        const closeModal = () =>
+            closeModalWithAnimation(modal, modal.firstElementChild)
+
+        const isMatched = () => {
+            const val = (input?.value || '').trim()
+            return val === confirmWord || val.toUpperCase() === 'DELETE'
+        }
+
+        const updateOkState = () => {
+            const matched = isMatched()
+            okBtn.disabled = !matched
+            okBtn.classList.toggle('opacity-40', !matched)
+            okBtn.classList.toggle('cursor-not-allowed', !matched)
+        }
+
+        input?.addEventListener('input', updateOkState)
+        modal
+            .querySelector('#danger-confirm-cancel')
+            ?.addEventListener('click', closeModal)
+        modal.addEventListener('click', e => {
+            if (e.target === modal) closeModal()
+        })
+        okBtn?.addEventListener('click', () => {
+            if (!isMatched()) return
+            closeModal()
+            onConfirm()
+        })
+        setTimeout(() => input?.focus(), 80)
     }
 
     async checkForUpdates() {

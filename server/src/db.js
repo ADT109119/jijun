@@ -419,6 +419,38 @@ export class SqliteStore {
         }
     }
 
+    /**
+     * 清空指定使用者的個人雲端資料（所有備份、裝置同步日誌與同步變更），保留帳號本身與共用帳本。
+     * @returns {Promise<{ deletedBackups: number, deletedDeviceLogs: number, deletedSyncChanges: number }>}
+     */
+    async clearUserCloudData(userId) {
+        this.db.exec('BEGIN IMMEDIATE')
+        try {
+            const bRes = this.db
+                .prepare('DELETE FROM backups WHERE user_id = ?')
+                .run(userId)
+            const dlRes = this.db
+                .prepare(
+                    'DELETE FROM device_logs WHERE user_id = ? OR device_id IN (SELECT device_id FROM devices WHERE user_id = ?)'
+                )
+                .run(userId, userId)
+            const scRes = this.db
+                .prepare('DELETE FROM sync_changes WHERE user_id = ?')
+                .run(userId)
+            this.db.exec('COMMIT')
+            return {
+                deletedBackups: Number(bRes.changes) || 0,
+                deletedDeviceLogs: Number(dlRes.changes) || 0,
+                deletedSyncChanges: Number(scRes.changes) || 0,
+            }
+        } catch (err) {
+            try {
+                this.db.exec('ROLLBACK')
+            } catch (_) {}
+            throw err
+        }
+    }
+
     /** 取得某 username 的 user 是否為 admin */
     async getUserIsAdmin(userId) {
         const row = this.db

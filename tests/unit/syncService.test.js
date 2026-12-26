@@ -6216,6 +6216,106 @@ describe('PR #69 External Code Review Hardening & Regression Tests', () => {
             expect(autoSyncSpy).toHaveBeenCalledTimes(1)
             expect(autoBackupSpy).toHaveBeenCalledWith('daily')
         })
+
+        it('deleteAllCloudData（Google Drive 模式）分頁列出並刪除 appDataFolder 中所有檔案並重置同步游標', async () => {
+            ss.accessToken = 'valid_at'
+            ss.refreshToken = 'valid_rt'
+            ss.tokenExpiresAt = Date.now() + 60 * 60 * 1000
+            const deletedUrls = []
+            globalThis.fetch = vi.fn(async (url, opts) => {
+                if (opts?.method === 'DELETE') {
+                    deletedUrls.push(url)
+                    return { ok: true, status: 204 }
+                }
+                if (url.includes('pageToken=p2')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            files: [
+                                { id: 'f3', name: 'sync_log_dev1.json', trashed: false },
+                                { id: 'f_trash', name: 'old.json', trashed: true },
+                            ],
+                        }),
+                    }
+                }
+                return {
+                    ok: true,
+                    json: async () => ({
+                        nextPageToken: 'p2',
+                        files: [
+                            { id: 'f1', name: 'backup_1.json', trashed: false },
+                            { id: 'f2', name: 'backup_2.json', trashed: false },
+                        ],
+                    }),
+                }
+            })
+
+            const res = await ss.deleteAllCloudData()
+            expect(res).toEqual({ provider: 'gdrive', deletedFiles: 3 })
+            expect(deletedUrls).toHaveLength(3)
+            expect(deletedUrls.some(u => u.includes('/f1'))).toBe(true)
+            expect(deletedUrls.some(u => u.includes('/f2'))).toBe(true)
+            expect(deletedUrls.some(u => u.includes('/f3'))).toBe(true)
+            expect(ds.saveSetting).toHaveBeenCalledWith({
+                key: 'sync_last_backup',
+                value: null,
+            })
+            expect(ds.saveSetting).toHaveBeenCalledWith({
+                key: 'sync_personal_applied_keys',
+                value: [],
+            })
+        })
+
+        it('deleteAllCloudData（Self-Host 模式）呼叫 DELETE /me/data 並於舊版 404 時退回逐筆刪除備份', async () => {
+            ss.selfHostToken = 'sh_tok'
+            ss.selfHostUsername = 'alice'
+            ss.serverUrl = 'https://sync.example.com'
+
+            // 1. 新版伺服器回傳 200
+            globalThis.fetch = vi.fn(async (url, opts) => {
+                expect(url).toBe('https://sync.example.com/api/selfhost/me/data')
+                expect(opts.method).toBe('DELETE')
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        cleared: true,
+                        deletedBackups: 4,
+                        deletedDeviceLogs: 2,
+                        deletedSyncChanges: 15,
+                    }),
+                }
+            })
+            const res = await ss.deleteAllCloudData()
+            expect(res).toEqual({
+                provider: 'selfhost',
+                deletedBackups: 4,
+                deletedDeviceLogs: 2,
+                deletedSyncChanges: 15,
+            })
+
+            // 2. 舊版伺服器回傳 404 → 退回列出並逐筆刪除 backups
+            const calls = []
+            globalThis.fetch = vi.fn(async (url, opts) => {
+                calls.push({ url, method: opts?.method || 'GET' })
+                if (url.endsWith('/me/data')) {
+                    return { ok: false, status: 404, json: async () => ({}) }
+                }
+                if (url.endsWith('/backups') && (!opts?.method || opts.method === 'GET')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({ backups: [{ id: '11' }, { id: '12' }] }),
+                    }
+                }
+                return { ok: true, status: 200, json: async () => ({ deleted: true }) }
+            })
+            const fallbackRes = await ss.deleteAllCloudData()
+            expect(fallbackRes.provider).toBe('selfhost')
+            expect(fallbackRes.fallback).toBe(true)
+            expect(fallbackRes.deletedBackups).toBe(2)
+            expect(calls.filter(c => c.method === 'DELETE' && c.url.includes('/backups/'))).toHaveLength(2)
+        })
     })
 })
 

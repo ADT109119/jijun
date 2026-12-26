@@ -460,12 +460,12 @@ body.has-offline-banner #toast {
     /* Fixed-position add page wrapper bypasses body padding — add its own safe area */
     body.is-capacitor-native #add-page-wrapper {
         padding-top: env(safe-area-inset-top, 0px);
-        padding-bottom: env(safe-area-inset-bottom, 0px);
     }
-    
-    /* Add page also opens in PWA/standalone — safe area for all mobile */
+
+    /* Add page also opens in PWA/standalone — safe area for all mobile, flush above bottom nav */
     #add-page-wrapper {
         padding-top: env(safe-area-inset-top, 0px);
+        bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
     }
 
     body.has-offline-banner #add-page-wrapper {
@@ -591,6 +591,23 @@ body.has-offline-banner #toast {
 
 .animate-modal-pop-down {
     animation: modalPopDown 0.2s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+/* 記帳頁響應式底部/居中彈窗：行動端滑入滑出，桌面端平滑微彈出 */
+@media (min-width: 640px) {
+    .add-modal-sheet.animate-slide-up {
+        animation: modalPopUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .add-modal-sheet.animate-slide-down {
+        animation: modalPopDown 0.2s cubic-bezier(0.4, 0, 1, 1) forwards;
+    }
+}
+
+/* 行動端底部彈窗 Footer 補齊手勢列安全區域 */
+@media (max-width: 639px) {
+    .modal-safe-bottom {
+        padding-bottom: calc(0.875rem + env(safe-area-inset-bottom, 0px));
+    }
 }
 
 /* 導览教学：#U08 目标元素高亮 */

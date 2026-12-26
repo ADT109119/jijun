@@ -1252,6 +1252,88 @@ console.log('== SELF_HOST_DISABLE_WEB_ADMIN (CLI-only mode) ==')
     )
     check('CLI-only 不影響既有帳號 /me 查詢 → 200', normalMe.status === 200 && normalMe.json?.username === 'alice', normalMe.json)
 
+    // DELETE /api/selfhost/me/data（使用者自助清除個人雲端資料，即使在 CLI-only 模式亦開放）
+    const clearUnauth = await req('DELETE', '/api/selfhost/me/data', {}, cliOnlyCtx)
+    check('DELETE /me/data 未授權 → 401', clearUnauth.status === 401, clearUnauth.status)
+
+    const aliceTok = normalLogin.json?.token
+    await req(
+        'POST',
+        '/api/selfhost/backup',
+        {
+            token: aliceTok,
+            body: {
+                fileName: 'alice_clear_test.json',
+                content: JSON.stringify({ records: [{ id: 1 }] }),
+                deviceId: 'dev_alice_clear_1',
+            },
+        },
+        cliOnlyCtx
+    )
+    await req(
+        'POST',
+        '/api/selfhost/push',
+        {
+            token: aliceTok,
+            body: {
+                deviceId: 'dev_alice_clear_1',
+                changes: [
+                    {
+                        operation: 'add',
+                        storeName: 'records',
+                        recordId: 999,
+                        data: { uuid: 'rec-clear-999', amount: 50 },
+                        timestamp: Date.now(),
+                    },
+                ],
+            },
+        },
+        cliOnlyCtx
+    )
+
+    const clearRes = await req(
+        'DELETE',
+        '/api/selfhost/me/data',
+        { token: aliceTok },
+        cliOnlyCtx
+    )
+    check(
+        'CLI-only 模式下使用者仍可自助 DELETE /me/data 清空個人雲端備份與同步日誌 → 200',
+        clearRes.status === 200 &&
+            clearRes.json?.cleared === true &&
+            clearRes.json.deletedBackups >= 1 &&
+            clearRes.json.deletedDeviceLogs >= 1,
+        clearRes.json
+    )
+
+    const backupsAfterClear = await req(
+        'GET',
+        '/api/selfhost/backups',
+        { token: aliceTok },
+        cliOnlyCtx
+    )
+    check(
+        'DELETE /me/data 後備份列表為空且帳號／Token 仍有效',
+        backupsAfterClear.status === 200 &&
+            Array.isArray(backupsAfterClear.json?.backups) &&
+            backupsAfterClear.json.backups.length === 0,
+        backupsAfterClear.json
+    )
+
+    const pullAfterClear = await req(
+        'GET',
+        '/api/selfhost/pull',
+        { token: aliceTok },
+        cliOnlyCtx
+    )
+    check(
+        'DELETE /me/data 後 pull 回傳空裝置變更列表',
+        pullAfterClear.status === 200 &&
+            Array.isArray(pullAfterClear.json?.devices) &&
+            pullAfterClear.json.devices.length === 0,
+        pullAfterClear.json
+    )
+
     resetLimitersForTests()
 }
 

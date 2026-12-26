@@ -29,9 +29,9 @@ export class PrivacyPage {
                     <p>為了維持應用程式的營運與開發，本應用程式使用了 Google AdMob 與 Google AdSense 提供廣告內容。這些第三方服務可能會收集關於您的設備、廣告 ID、IP 地址與應用程式互動的匿名數據，以提供個人化或非個人化的廣告。關於其資料收集與使用方式，請參閱 <a href="https://policies.google.com/privacy" target="_blank" class="text-wabi-accent underline">Google 隱私權政策</a>。</p>
 
                     <h2 class="text-lg font-bold text-wabi-primary mt-6">5. 資料刪除</h2>
-                    <p>由於資料主要儲存於您的本機裝置，若您希望刪除所有記帳資料，您可以：<br>
-                    (1) 直接解除安裝應用程式，或透過瀏覽器設定清除網站資料（Cache、IndexedDB）<br>
-                    (2) 若您曾使用雲端備份&同步功能，您可以在 Google 帳號的「安全性 > 管理第三方程式的存取權」中移除本應用程式的授權，並刪除 Google Drive 上的應用程式資料。</p>
+                    <p>您隨時可自主完整刪除個人資料：<br>
+                    (1) 前往「設定 → 資料管理 → 清除與刪除資料」，選擇「清空目前帳本資料」或「清除所有本機資料（恢復原廠設定）」；亦可直接解除安裝應用程式或透過瀏覽器清除網站資料。<br>
+                    (2) 若曾啟用雲端備份&同步，可於「設定 → 清除與刪除資料」或「雲端備份&同步」頁面一鍵刪除 Google Drive 或自架伺服器上的所有個人備份與同步日誌，並可於 Google 帳號的「安全性 > 管理第三方應用程式存取權」移除本應用程式授權。</p>
 
                     <h2 class="text-lg font-bold text-wabi-primary mt-6">6. 政策更新</h2>
                     <p>我們保留隨時修改本隱私權政策的權利，更新後將不會另行發布通知。您繼續使用本應用程式即表示您同意修改後的隱私權政策。</p>

@@ -1734,6 +1734,146 @@ export class SyncService {
         }
     }
 
+    /**
+     * 刪除目前雲端通道（Google Drive appDataFolder 或自架伺服器）上的所有個人備份與同步日誌
+     * （共用帳本與帳號本身維持不變；並重置本機個人同步游標避免舊狀態殘留）
+     * @returns {Promise<{ provider: string, deletedFiles?: number, deletedBackups?: number, deletedDeviceLogs?: number, deletedSyncChanges?: number, fallback?: boolean }>}
+     */
+    async deleteAllCloudData() {
+        return this._withSyncLock(async () => {
+            if (!this.isSignedIn()) {
+                throw new Error('尚未登入雲端同步服務')
+            }
+
+            if (this.selfHostToken) {
+                const res = await this._selfHostFetch('/me/data', {
+                    method: 'DELETE',
+                })
+                let summary
+                if (res.ok) {
+                    const data = await res.json().catch(() => ({}))
+                    summary = {
+                        provider: 'selfhost',
+                        deletedBackups: Number(data.deletedBackups) || 0,
+                        deletedDeviceLogs: Number(data.deletedDeviceLogs) || 0,
+                        deletedSyncChanges:
+                            Number(data.deletedSyncChanges) || 0,
+                    }
+                } else if (res.status === 404) {
+                    // 舊版自架伺服器尚未提供 DELETE /me/data：退回逐筆刪除雲端備份檔
+                    const backups = await this._selfHostListBackups()
+                    let deletedBackups = 0
+                    for (const b of backups) {
+                        if (b?.id != null) {
+                            await this._selfHostDeleteBackup(b.id)
+                            deletedBackups++
+                        }
+                    }
+                    summary = {
+                        provider: 'selfhost',
+                        deletedBackups,
+                        deletedDeviceLogs: 0,
+                        deletedSyncChanges: 0,
+                        fallback: true,
+                    }
+                } else {
+                    const errData = await res.json().catch(() => ({}))
+                    throw new Error(
+                        errData.error ||
+                            `刪除自架雲端資料失敗 (${res.status})`
+                    )
+                }
+
+                const pushKey = `sync_last_push_timestamp_selfhost_${this.selfHostUsername || 'default'}`
+                await this.dataService.saveSetting({
+                    key: 'sync_last_backup',
+                    value: null,
+                })
+                await this.dataService.saveSetting({
+                    key: 'sync_last_sync',
+                    value: null,
+                })
+                await this.dataService.saveSetting({
+                    key: 'sync_last_push_timestamp',
+                    value: null,
+                })
+                await this.dataService.saveSetting({
+                    key: pushKey,
+                    value: null,
+                })
+                await this.dataService.saveSetting({
+                    key: 'sync_selfhost_applied_keys',
+                    value: [],
+                })
+                return summary
+            }
+
+            // Google Drive appDataFolder 通道：列出所有應用程式專屬檔案並逐一刪除
+            await this.ensureValidToken()
+            const allFiles = []
+            let pageToken = null
+            const fields = encodeURIComponent(
+                'nextPageToken,files(id,name,trashed)'
+            )
+            do {
+                const pageParam = pageToken
+                    ? `&pageToken=${encodeURIComponent(pageToken)}`
+                    : ''
+                const res = await this._driveFetch(
+                    `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=${fields}&pageSize=100${pageParam}`
+                )
+                if (!res.ok) {
+                    throw new Error(`無法讀取雲端檔案清單 (${res.status})`)
+                }
+                const data = await res.json()
+                if (Array.isArray(data.files)) {
+                    allFiles.push(...data.files)
+                }
+                pageToken = data.nextPageToken || null
+            } while (pageToken)
+
+            const targets = allFiles.filter(f => f && f.id && !f.trashed)
+            let deletedFiles = 0
+            for (const file of targets) {
+                const delRes = await this._driveFetch(
+                    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}`,
+                    { method: 'DELETE' }
+                )
+                if (!delRes.ok && delRes.status !== 404) {
+                    throw new Error(`刪除雲端檔案失敗 (${delRes.status})`)
+                }
+                deletedFiles++
+            }
+
+            await this.dataService.saveSetting({
+                key: 'sync_last_backup',
+                value: null,
+            })
+            await this.dataService.saveSetting({
+                key: 'sync_last_sync',
+                value: null,
+            })
+            await this.dataService.saveSetting({
+                key: 'sync_last_push_timestamp',
+                value: null,
+            })
+            await this.dataService.saveSetting({
+                key: 'sync_last_push_timestamp_drive',
+                value: null,
+            })
+            await this.dataService.saveSetting({
+                key: 'sync_personal_checked_map',
+                value: {},
+            })
+            await this.dataService.saveSetting({
+                key: 'sync_personal_applied_keys',
+                value: [],
+            })
+
+            return { provider: 'gdrive', deletedFiles }
+        })
+    }
+
     // ──────────────────────────────────────────────
     // Google Drive — Multi-device Sync
     // ──────────────────────────────────────────────

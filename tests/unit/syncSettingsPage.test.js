@@ -1493,4 +1493,23 @@ describe('SyncSettingsPage - 僅限 CLI 帳號管理模式（webAdminEnabled=fal
         expect(dom.querySelector('#selfhost-admin-create-btn')).toBeNull()
         expect(dom.innerHTML).toContain('僅允許透過伺服器 CLI 管理帳號')
     })
+
+    it('已登入雲端時提供「刪除所有個人備份與同步資料」按鈕，確認後呼叫 deleteAllCloudData', async () => {
+        const ctx = makeCtx({ signedInGoogle: true })
+        ctx.syncService.deleteAllCloudData = vi.fn(async () => ({
+            provider: 'gdrive',
+            deletedFiles: 5,
+        }))
+        const dom = await ctx.render()
+        vi.mocked(customConfirm).mockResolvedValueOnce(true)
+        const delBtn = dom.querySelector('#sync-delete-cloud-data-btn')
+        expect(delBtn).not.toBeNull()
+        delBtn.click()
+        await flushAll()
+        expect(ctx.syncService.deleteAllCloudData).toHaveBeenCalledTimes(1)
+        expect(showToast).toHaveBeenCalledWith(
+            expect.stringContaining('已刪除 5 個雲端檔案'),
+            'success'
+        )
+    })
 })

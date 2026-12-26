@@ -1,5 +1,20 @@
 // 版本更新日誌模組
 export const CHANGELOG = {
+    '2.1.10.1': {
+        date: '2026-12-26',
+        title: '新增資料清除功能、備份完整性強化與彈窗修復',
+        features: [
+            '新功能: 設定頁新增清除與刪除資料 — 可依需求清空目前帳本、恢復原廠設定，或一鍵刪除雲端備份。',
+        ],
+        improvements: [
+            '優化: 記帳頁彈窗開關動畫更滑順 — 打開與關閉欠款、群組視窗時加入平滑淡入滑出效果，操作起來更自然。',
+            '優化: 隱私權政策補充資料刪除說明 — 同步更新 App 內與網頁版隱私權政策中的資料清除步驟。',
+        ],
+        bugfixes: [
+            '修復: 匯出與雲端備份遺漏設定及頭像 — 補齊個人偏好、分期開關、常用快選與聯絡人頭像，還原後更完整。',
+            '修復: 記帳頁欠款與群組彈窗底部被遮擋 — 修正彈窗被底部工具列蓋住的問題，現在最底下的按鈕都能完整看到與點擊。',
+        ],
+    },
     '2.1.9.9': {
         date: '2026-12-25',
         title: '預算設定更順手、記帳彈窗優化與自架安全強化',
@@ -1267,7 +1282,7 @@ export class ChangelogManager {
     constructor() {
         // 從瀏覽器存儲中讀取當前版本，如果沒有則使用預設值
         this.currentVersion =
-            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.9.9')
+            localStorage.getItem('app-current-version') || (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.10.1')
     }
 
     // 獲取當前版本資訊

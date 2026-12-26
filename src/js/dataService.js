@@ -2047,6 +2047,195 @@ class DataService {
         return map
     }
 
+    /**
+     * 收集所有可供備份還原的使用者偏好、功能開關、帳本級排序／釘選與本機常用設定
+     * （供 exportData 與 exportDataForSync 共用，確保手動 JSON 匯出與雲端備份一致）
+     * @param {Set<number>|null} [validLedgerIds=null] 若傳入，僅收錄屬於這些帳本的 per-ledger 鍵
+     */
+    async _collectPreferencesForExport(validLedgerIds = null) {
+        const coreToggleKeys = [
+            'advancedAccountModeEnabled',
+            'debtManagementEnabled',
+            'groupManagementEnabled',
+            'amortizationEnabled',
+        ]
+        const optionalPrefKeys = [
+            'calculatorModeEnabled',
+            'defaultRecordsPeriod',
+            'lowBalanceWarningEnabled',
+            'calendarBillDotsEnabled',
+            'reminderEnabled',
+            'reminderTime',
+            'reminderCondition',
+            'themeMode',
+            'activeThemeId',
+            'hiddenWidgets',
+            'widgetOrder',
+        ]
+
+        const settingsObj = {}
+        for (const key of coreToggleKeys) {
+            const s = await this.getSetting(key)
+            settingsObj[key] = !!s?.value
+        }
+        for (const key of optionalPrefKeys) {
+            const s = await this.getSetting(key)
+            if (s && s.value !== undefined) {
+                settingsObj[key] = s.value
+            }
+        }
+
+        const recurringOrderMap = {}
+        const pinnedAccountsMap = {}
+        let allSettings = []
+        if (!this.useLocalStorage && this.db) {
+            try {
+                allSettings = (await this.db.getAll('settings')) || []
+            } catch (e) {
+                console.warn('Silenced error:', e)
+            }
+        } else if (typeof localStorage !== 'undefined') {
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i)
+                if (
+                    k &&
+                    (k === 'recurringOrder' ||
+                        k.startsWith('recurringOrder_') ||
+                        k === 'pinnedAccounts' ||
+                        k.startsWith('pinnedAccounts_'))
+                ) {
+                    try {
+                        const raw = JSON.parse(localStorage.getItem(k))
+                        allSettings.push({
+                            key: k,
+                            value: raw?.value !== undefined ? raw.value : raw,
+                        })
+                    } catch (_) {}
+                }
+            }
+        }
+
+        const matchesLedgerFilter = key => {
+            if (!validLedgerIds || validLedgerIds.size === 0) return true
+            const parts = key.split('_')
+            if (parts.length < 2) return true
+            const lId = parseInt(parts[parts.length - 1], 10)
+            return Number.isNaN(lId) || validLedgerIds.has(lId)
+        }
+
+        for (const s of allSettings) {
+            if (!s || !s.key || s.value === undefined) continue
+            if (
+                s.key === 'recurringOrder' ||
+                s.key.startsWith('recurringOrder_')
+            ) {
+                if (matchesLedgerFilter(s.key)) {
+                    recurringOrderMap[s.key] = s.value
+                }
+            } else if (
+                s.key === 'pinnedAccounts' ||
+                s.key.startsWith('pinnedAccounts_')
+            ) {
+                if (matchesLedgerFilter(s.key)) {
+                    pinnedAccountsMap[s.key] = s.value
+                }
+            }
+        }
+
+        const userLocalData = {}
+        if (typeof localStorage !== 'undefined') {
+            try {
+                const carrier = localStorage.getItem('invoice_carrier_code')
+                if (carrier !== null && carrier !== '') {
+                    userLocalData.invoiceCarrierCode = carrier
+                }
+            } catch (_) {}
+            try {
+                const qsRaw = localStorage.getItem('quickSelectRecords')
+                if (qsRaw) {
+                    const parsed = safeJsonParse(qsRaw)
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        userLocalData.quickSelectRecords = parsed
+                    }
+                }
+            } catch (_) {}
+            try {
+                const retRaw = localStorage.getItem('jijun_retirement_params')
+                if (retRaw) {
+                    const parsed = safeJsonParse(retRaw)
+                    if (parsed && typeof parsed === 'object') {
+                        userLocalData.retirementParams = parsed
+                    }
+                }
+            } catch (_) {}
+        }
+
+        return {
+            settings: settingsObj,
+            recurringOrderMap,
+            pinnedAccountsMap,
+            userLocalData,
+        }
+    }
+
+    /**
+     * 將 files store 轉為可序列化的 dataUrl 陣列（供手動 JSON 匯出與雲端備份共用）
+     * @param {Set<number>|null} [filterFileIds=null] 若傳入，僅匯出在集合內的檔案 ID
+     */
+    async _exportFilesAsDataUrls(filterFileIds = null) {
+        const files = []
+        if (this.useLocalStorage || !this.db) return files
+        if (
+            this.db.objectStoreNames &&
+            typeof this.db.objectStoreNames.contains === 'function' &&
+            !this.db.objectStoreNames.contains('files')
+        ) {
+            return files
+        }
+        try {
+            // 先於交易內純粹收集檔案列，避免在游標迴圈中 await FileReader 導致交易自動提交而漏匯第 2 筆起之檔案
+            const rawFiles = []
+            const tx = this.db.transaction('files', 'readonly')
+            let cursor = await tx.store.openCursor()
+            while (cursor) {
+                if (!filterFileIds || filterFileIds.has(cursor.key)) {
+                    rawFiles.push({
+                        id: cursor.key,
+                        fileData: cursor.value,
+                    })
+                }
+                cursor = await cursor.continue()
+            }
+            await tx.done
+
+            for (const { id, fileData } of rawFiles) {
+                if (!fileData || !fileData.data) continue
+                let dataUrl = ''
+                try {
+                    dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader()
+                        reader.onload = () => resolve(reader.result)
+                        reader.onerror = reject
+                        reader.readAsDataURL(fileData.data)
+                    })
+                } catch (e) {
+                    console.warn('Failed to convert file to data URL:', e)
+                    continue
+                }
+                files.push({
+                    id,
+                    name: fileData.name,
+                    type: fileData.type,
+                    dataUrl,
+                    createdAt: fileData.createdAt,
+                })
+            }
+        } catch (e) {
+            console.warn('Silenced error:', e)
+        }
+        return files
+    }
+
     // 匯出所有資料
     async exportData(options = {}) {
         // Default options - include all data types
@@ -2080,15 +2269,12 @@ class DataService {
             const accounts = includeAccounts
                 ? await this.getAccounts({ allLedgers: true })
                 : []
-            const advancedAccountModeEnabled = await this.getSetting(
-                'advancedAccountModeEnabled'
-            )
-            const debtManagementEnabled = await this.getSetting(
-                'debtManagementEnabled'
-            )
-            const groupManagementEnabled = await this.getSetting(
-                'groupManagementEnabled'
-            )
+            const {
+                settings: exportedSettings,
+                recurringOrderMap,
+                pinnedAccountsMap,
+                userLocalData,
+            } = await this._collectPreferencesForExport(null)
             const contacts = includeDebts
                 ? await this.getContacts({ allLedgers: true })
                 : []
@@ -2119,62 +2305,12 @@ class DataService {
             } catch (e) {
                 console.warn('Silenced error:', e)
             }
-            const files = []
-            try {
-                if (!this.useLocalStorage) {
-                    // 先於交易內純粹收集檔案列，避免在游標迴圈中 await FileReader 導致交易自動提交而漏匯第 2 筆起之檔案
-                    const rawFiles = []
-                    const tx = this.db.transaction('files', 'readonly')
-                    let cursor = await tx.store.openCursor()
-                    while (cursor) {
-                        rawFiles.push({
-                            id: cursor.key,
-                            fileData: cursor.value,
-                        })
-                        cursor = await cursor.continue()
-                    }
-                    await tx.done
-
-                    for (const { id, fileData } of rawFiles) {
-                        let dataUrl = ''
-                        try {
-                            dataUrl = await new Promise((resolve, reject) => {
-                                const reader = new FileReader()
-                                reader.onload = () => resolve(reader.result)
-                                reader.onerror = reject
-                                reader.readAsDataURL(fileData.data)
-                            })
-                        } catch (e) {
-                            console.warn(
-                                'Failed to convert file to data URL:',
-                                e
-                            )
-                            continue
-                        }
-                        files.push({
-                            id,
-                            name: fileData.name,
-                            type: fileData.type,
-                            dataUrl: dataUrl,
-                            createdAt: fileData.createdAt,
-                        })
-                    }
-                }
-            } catch (e) {
-                console.warn('Silenced error:', e)
-            }
+            const files = await this._exportFilesAsDataUrls()
 
             const exportData = {
                 version: '2.3.0',
                 exportDate: new Date().toISOString(),
-                settings: {
-                    advancedAccountModeEnabled:
-                        advancedAccountModeEnabled?.value || false,
-                    debtManagementEnabled:
-                        debtManagementEnabled?.value || false,
-                    groupManagementEnabled:
-                        groupManagementEnabled?.value || false,
-                },
+                settings: exportedSettings,
                 activeLedgerId: this.activeLedgerId,
                 ledgers: ledgers,
                 accounts: accounts,
@@ -2190,6 +2326,9 @@ class DataService {
                 categoryOrder: categoryOrderMap,
                 hiddenCategories: hiddenCategoriesMap,
                 budgetSettingsMap: budgetSettingsMap,
+                recurringOrderMap,
+                pinnedAccountsMap,
+                userLocalData,
                 metadata: {
                     totalRecords: records.length,
                     totalContacts: contacts.length,
@@ -2294,9 +2433,14 @@ class DataService {
                             // 即使中斷，下次開機仍能手動救回。
                             if (backupSnapshot) {
                                 try {
+                                    // Blob 無法透過 JSON.stringify 存入 localStorage，緊急快照排除 files，記憶體快照保留完整 files 供同 session 回滾
+                                    const {
+                                        files: _blobFiles,
+                                        ...serializableSnapshot
+                                    } = backupSnapshot
                                     localStorage.setItem(
                                         'import_emergency_snapshot',
-                                        JSON.stringify(backupSnapshot)
+                                        JSON.stringify(serializableSnapshot)
                                     )
                                     localStorage.setItem(
                                         'import_emergency_snapshot_at',
@@ -2406,6 +2550,48 @@ class DataService {
                         } catch (e) {
                             console.warn('Silenced error:', e)
                         }
+                        // 清理舊的 per-ledger 預算／分類／排序／釘選設定（保留 sync_* 登入與同步設定）
+                        try {
+                            if (
+                                !this.db.objectStoreNames ||
+                                this.db.objectStoreNames.contains('settings')
+                            ) {
+                                const existingSettings =
+                                    (await this.db.getAll('settings')) || []
+                                const staleKeyRe =
+                                    /^(budget_settings|custom_categories|category_order|hidden_categories|recurringOrder|pinnedAccounts)(_.*)?$/
+                                const txSet = this.db.transaction(
+                                    'settings',
+                                    'readwrite'
+                                )
+                                for (const s of existingSettings) {
+                                    if (s?.key && staleKeyRe.test(s.key)) {
+                                        await txSet.store.delete(s.key)
+                                    }
+                                }
+                                await txSet.done
+                            }
+                        } catch (e) {
+                            console.warn('Silenced error:', e)
+                        }
+                    }
+                    // 清理舊的 localStorage 預算快取，防止匯入較少帳本後殘留前朝帳本快取
+                    if (typeof localStorage !== 'undefined') {
+                        try {
+                            const staleLsKeys = []
+                            for (let i = 0; i < localStorage.length; i++) {
+                                const k = localStorage.key(i)
+                                if (
+                                    k &&
+                                    /^(monthlyBudget|categoryBudgets|categoryBudgetOrder|excludedBudgetCategories)(_.*)?$/.test(
+                                        k
+                                    )
+                                ) {
+                                    staleLsKeys.push(k)
+                                }
+                            }
+                            staleLsKeys.forEach(k => localStorage.removeItem(k))
+                        } catch (_) {}
                     }
                     await this.saveSetting({
                         key: 'advancedAccountModeEnabled',
@@ -2419,9 +2605,13 @@ class DataService {
                         key: 'groupManagementEnabled',
                         value: false,
                     })
+                    await this.saveSetting({
+                        key: 'amortizationEnabled',
+                        value: false,
+                    })
 
                     // --- 開始匯入 ---
-                    // 1. 匯入設定
+                    // 1. 匯入設定（功能開關 + 個人偏好與版面設定）
                     const advancedModeEnabled =
                         data.settings?.advancedAccountModeEnabled || false
                     const debtManagementEnabled =
@@ -2429,6 +2619,11 @@ class DataService {
                     const groupManagementEnabled =
                         data.settings?.groupManagementEnabled ??
                         (data.groupMeta && data.groupMeta.length > 0
+                            ? true
+                            : false)
+                    const amortizationEnabled =
+                        data.settings?.amortizationEnabled ??
+                        (data.amortizations && data.amortizations.length > 0
                             ? true
                             : false)
                     await this.saveSetting({
@@ -2443,6 +2638,33 @@ class DataService {
                         key: 'groupManagementEnabled',
                         value: groupManagementEnabled,
                     })
+                    await this.saveSetting({
+                        key: 'amortizationEnabled',
+                        value: amortizationEnabled,
+                    })
+                    const optionalPrefKeys = [
+                        'calculatorModeEnabled',
+                        'defaultRecordsPeriod',
+                        'lowBalanceWarningEnabled',
+                        'calendarBillDotsEnabled',
+                        'reminderEnabled',
+                        'reminderTime',
+                        'reminderCondition',
+                        'themeMode',
+                        'activeThemeId',
+                        'hiddenWidgets',
+                        'widgetOrder',
+                    ]
+                    if (data.settings && typeof data.settings === 'object') {
+                        for (const prefKey of optionalPrefKeys) {
+                            if (data.settings[prefKey] !== undefined) {
+                                await this.saveSetting({
+                                    key: prefKey,
+                                    value: data.settings[prefKey],
+                                })
+                            }
+                        }
+                    }
 
                     // 2. 匯入帳本 (ledgers) 及建立 mapped ID（必須在分類之前）
                     if (onProgress) onProgress(40, '正在匯入帳本與分類...')
@@ -3077,6 +3299,17 @@ class DataService {
                                 )
                             }
 
+                            // Update accountId（補齊欠款關聯帳戶 ID 重映射）
+                            if (
+                                debtData.accountId !== undefined &&
+                                debtData.accountId !== null &&
+                                oldAccountIdToNewIdMap.has(debtData.accountId)
+                            ) {
+                                debtData.accountId = oldAccountIdToNewIdMap.get(
+                                    debtData.accountId
+                                )
+                            }
+
                             // Fix missing amount fields (e.g. from legacy data)
                             if (
                                 debtData.remainingAmount === undefined ||
@@ -3126,6 +3359,49 @@ class DataService {
                         await tx.done
                     }
 
+                    // 6.5 匯入 Amortizations (攤提/折舊/分期) — 必須在 records 之前，以便建立 oldAmortIdToNewIdMap 重映射 record.amortizationId
+                    const oldAmortIdToNewIdMap = new Map()
+                    if (
+                        data.amortizations &&
+                        Array.isArray(data.amortizations)
+                    ) {
+                        try {
+                            const txAmort = this.db.transaction(
+                                'amortizations',
+                                'readwrite'
+                            )
+                            for (const am of data.amortizations) {
+                                const oldAmortId = am.id
+                                const { id, ...amData } = am
+                                if (!amData.uuid)
+                                    amData.uuid = this.generateUUID()
+                                amData.ledgerId = getMappedLedgerId(
+                                    amData.ledgerId
+                                )
+                                if (
+                                    amData.accountId !== undefined &&
+                                    oldAccountIdToNewIdMap.has(amData.accountId)
+                                ) {
+                                    amData.accountId =
+                                        oldAccountIdToNewIdMap.get(
+                                            amData.accountId
+                                        )
+                                }
+                                const newAmortId =
+                                    await txAmort.store.add(amData)
+                                if (oldAmortId !== undefined && oldAmortId !== null) {
+                                    oldAmortIdToNewIdMap.set(
+                                        oldAmortId,
+                                        newAmortId
+                                    )
+                                }
+                            }
+                            await txAmort.done
+                        } catch (e) {
+                            console.warn('匯入攤提資料時發生錯誤:', e)
+                        }
+                    }
+
                     // 7. 匯入紀錄
                     if (onProgress) onProgress(85, '正在匯入收支明細...')
                     const oldRecordIdToNewIdMap = new Map()
@@ -3173,6 +3449,29 @@ class DataService {
                             recordData.debtId = oldDebtIdToNewIdMap.get(
                                 recordData.debtId
                             )
+                        }
+
+                        // Update contactId（補齊紀錄關聯聯絡人 ID 重映射）
+                        if (
+                            recordData.contactId !== undefined &&
+                            recordData.contactId !== null &&
+                            oldContactIdToNewIdMap.has(recordData.contactId)
+                        ) {
+                            recordData.contactId = oldContactIdToNewIdMap.get(
+                                recordData.contactId
+                            )
+                        }
+
+                        // Update amortizationId（補齊分期／攤提計畫 ID 重映射）
+                        if (
+                            recordData.amortizationId !== undefined &&
+                            recordData.amortizationId !== null &&
+                            oldAmortIdToNewIdMap.has(recordData.amortizationId)
+                        ) {
+                            recordData.amortizationId =
+                                oldAmortIdToNewIdMap.get(
+                                    recordData.amortizationId
+                                )
                         }
 
                         // Add timestamp if missing or use existing, ensure new ID generation
@@ -3281,37 +3580,135 @@ class DataService {
                         await txRecur.done
                     }
 
-                    // 10. 匯入 Amortizations (攤提/折舊/分期)
+                    // 10. 匯入帳本級排序／釘選與本機常用偏好 (recurringOrderMap / pinnedAccountsMap / userLocalData)
                     if (
-                        data.amortizations &&
-                        Array.isArray(data.amortizations)
+                        data.recurringOrderMap &&
+                        typeof data.recurringOrderMap === 'object'
                     ) {
-                        try {
-                            const txAmort = this.db.transaction(
-                                'amortizations',
-                                'readwrite'
-                            )
-                            for (const am of data.amortizations) {
-                                const { id, ...amData } = am
-                                if (!amData.uuid)
-                                    amData.uuid = this.generateUUID()
-                                amData.ledgerId = getMappedLedgerId(
-                                    amData.ledgerId
+                        for (const [key, val] of Object.entries(
+                            data.recurringOrderMap
+                        )) {
+                            if (!Array.isArray(val)) continue
+                            let newKey = key
+                            if (key !== 'recurringOrder') {
+                                const parts = key.split('_')
+                                const lId = parseInt(
+                                    parts[parts.length - 1],
+                                    10
                                 )
                                 if (
-                                    amData.accountId !== undefined &&
-                                    oldAccountIdToNewIdMap.has(amData.accountId)
+                                    !Number.isNaN(lId) &&
+                                    oldLedgerIdToNewIdMap.has(lId)
                                 ) {
-                                    amData.accountId =
-                                        oldAccountIdToNewIdMap.get(
-                                            amData.accountId
-                                        )
+                                    newKey = `recurringOrder_${oldLedgerIdToNewIdMap.get(lId)}`
+                                } else {
+                                    continue
                                 }
-                                await txAmort.store.add(amData)
                             }
-                            await txAmort.done
+                            await this.saveSetting({ key: newKey, value: val })
+                        }
+                    }
+
+                    if (
+                        data.pinnedAccountsMap &&
+                        typeof data.pinnedAccountsMap === 'object'
+                    ) {
+                        for (const [key, val] of Object.entries(
+                            data.pinnedAccountsMap
+                        )) {
+                            if (!Array.isArray(val)) continue
+                            let newKey = key
+                            if (key !== 'pinnedAccounts') {
+                                const parts = key.split('_')
+                                const lId = parseInt(
+                                    parts[parts.length - 1],
+                                    10
+                                )
+                                if (
+                                    !Number.isNaN(lId) &&
+                                    oldLedgerIdToNewIdMap.has(lId)
+                                ) {
+                                    newKey = `pinnedAccounts_${oldLedgerIdToNewIdMap.get(lId)}`
+                                } else {
+                                    continue
+                                }
+                            }
+                            const remappedIds = val
+                                .map(oldAccId =>
+                                    oldAccountIdToNewIdMap.has(oldAccId)
+                                        ? oldAccountIdToNewIdMap.get(oldAccId)
+                                        : null
+                                )
+                                .filter(id => id !== null)
+                            await this.saveSetting({
+                                key: newKey,
+                                value: remappedIds,
+                            })
+                        }
+                    }
+
+                    if (
+                        data.userLocalData &&
+                        typeof data.userLocalData === 'object' &&
+                        typeof localStorage !== 'undefined'
+                    ) {
+                        try {
+                            if (
+                                typeof data.userLocalData.invoiceCarrierCode ===
+                                'string'
+                            ) {
+                                localStorage.setItem(
+                                    'invoice_carrier_code',
+                                    data.userLocalData.invoiceCarrierCode
+                                )
+                            }
+                            if (
+                                Array.isArray(
+                                    data.userLocalData.quickSelectRecords
+                                )
+                            ) {
+                                const remappedQs =
+                                    data.userLocalData.quickSelectRecords
+                                        .filter(
+                                            item =>
+                                                item &&
+                                                typeof item === 'object'
+                                        )
+                                        .map(item => ({
+                                            ...item,
+                                            accountId:
+                                                item.accountId !== undefined &&
+                                                item.accountId !== null &&
+                                                oldAccountIdToNewIdMap.has(
+                                                    item.accountId
+                                                )
+                                                    ? oldAccountIdToNewIdMap.get(
+                                                          item.accountId
+                                                      )
+                                                    : null,
+                                        }))
+                                localStorage.setItem(
+                                    'quickSelectRecords',
+                                    JSON.stringify(remappedQs)
+                                )
+                            }
+                            if (
+                                data.userLocalData.retirementParams &&
+                                typeof data.userLocalData.retirementParams ===
+                                    'object'
+                            ) {
+                                localStorage.setItem(
+                                    'jijun_retirement_params',
+                                    JSON.stringify(
+                                        data.userLocalData.retirementParams
+                                    )
+                                )
+                            }
                         } catch (e) {
-                            console.warn('匯入攤提資料時發生錯誤:', e)
+                            console.warn(
+                                'LocalStorage userLocalData restore failed:',
+                                e
+                            )
                         }
                     }
 
@@ -3405,6 +3802,7 @@ class DataService {
             'amortizations',
             'credit_statements',
             'groupMeta',
+            'files',
             // settings store 必須納入快照：預算設定（budget_settings*，
             // 含 excludedBudgetCategories「忽略的類別」）、分類設定、
             // 功能開關等都存在這裡。舊版快照漏掉 settings → 匯入失敗
@@ -3427,11 +3825,13 @@ class DataService {
                     : await tx.store.toArray()
             await tx.done
         }
-        // Also export settings from localStorage
+        // Also export settings & user caches from localStorage
         backup._settings = {}
+        const backupLsRe =
+            /^(easy_accounting_|monthlyBudget|categoryBudgets|categoryBudgetOrder|excludedBudgetCategories|customCategories$|invoice_carrier_code$|quickSelectRecords$|jijun_retirement_params$)/
         for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i)
-            if (key.startsWith('easy_accounting_')) {
+            if (key && backupLsRe.test(key)) {
                 backup._settings[key] = localStorage.getItem(key)
             }
         }
@@ -3471,6 +3871,7 @@ class DataService {
             'credit_statements',
             'ledgers',
             'groupMeta',
+            'files',
             // settings store：與 _exportFullBackup 對應，還原匯入前
             // 的預算/分類/功能開關設定（keyPath='key'，put 保留原 key）。
             'settings',
@@ -3531,6 +3932,271 @@ class DataService {
             console.error('清除記錄失敗:', error)
             throw error
         }
+    }
+
+    /**
+     * 取得指定帳本的交易資料統計摘要（供清空確認畫面顯示筆數）
+     * @param {number|null} [ledgerId=null] 帳本 ID（未傳則取目前啟用帳本）
+     */
+    async getLedgerDataSummary(ledgerId = null) {
+        const targetLedgerId = ledgerId ?? this.activeLedgerId
+        const [records, debts, groups, recurring, amortizations] =
+            await Promise.all([
+                this.getRecords({ ledgerId: targetLedgerId }).catch(() => []),
+                this.getDebts({ ledgerId: targetLedgerId }).catch(() => []),
+                this.getAllGroupMeta(targetLedgerId).catch(() => []),
+                this.getRecurringTransactions({ ledgerId: targetLedgerId }).catch(
+                    () => []
+                ),
+                this.getAmortizations({ ledgerId: targetLedgerId }).catch(
+                    () => []
+                ),
+            ])
+        return {
+            ledgerId: targetLedgerId,
+            records: records.length,
+            debts: debts.length,
+            groups: groups.length,
+            recurring: recurring.length,
+            amortizations: amortizations.length,
+            total:
+                records.length +
+                debts.length +
+                groups.length +
+                recurring.length +
+                amortizations.length,
+        }
+    }
+
+    /**
+     * 清空指定帳本的所有交易資料（保留帳本本身、帳戶、聯絡人、分類、預算與偏好設定）
+     * @param {number|null} [ledgerId=null] 帳本 ID（未傳則取目前啟用帳本）
+     * @param {{ skipLog?: boolean }} [options={}]
+     */
+    async clearLedgerData(ledgerId = null, options = {}) {
+        const { skipLog = false } = options || {}
+        const targetLedgerId = ledgerId ?? this.activeLedgerId
+        const runWithLock = this._syncLockRunner
+            ? fn => this._syncLockRunner(fn)
+            : fn => fn()
+
+        return runWithLock(async () => {
+            if (this.useLocalStorage) {
+                const raw = JSON.parse(localStorage.getItem('records') || '[]')
+                const kept = Array.isArray(raw)
+                    ? raw.filter(
+                          r => (r.ledgerId ?? 1) !== targetLedgerId
+                      )
+                    : []
+                const deletedRecords = (Array.isArray(raw) ? raw.length : 0) - kept.length
+                localStorage.setItem('records', JSON.stringify(kept))
+                return {
+                    ledgerId: targetLedgerId,
+                    deletedCounts: {
+                        records: deletedRecords,
+                        debts: 0,
+                        groupMeta: 0,
+                        recurring_transactions: 0,
+                        amortizations: 0,
+                        credit_statements: 0,
+                    },
+                }
+            }
+
+            if (!this.db) {
+                await this.init()
+            }
+
+            const targetStores = [
+                'records',
+                'debts',
+                'groupMeta',
+                'recurring_transactions',
+                'amortizations',
+                'credit_statements',
+            ]
+            const deletedCounts = {}
+            const deletedLogs = []
+
+            for (const storeName of targetStores) {
+                deletedCounts[storeName] = 0
+                if (
+                    this.db.objectStoreNames &&
+                    typeof this.db.objectStoreNames.contains === 'function' &&
+                    !this.db.objectStoreNames.contains(storeName)
+                ) {
+                    continue
+                }
+                const tx = this.db.transaction(storeName, 'readwrite')
+                const items = (await tx.store.getAll()) || []
+                for (const item of items) {
+                    if (!item) continue
+                    const itemLedgerId = item.ledgerId ?? 1
+                    if (itemLedgerId !== targetLedgerId) continue
+                    const pk = item.id
+                    if (pk === undefined || pk === null) continue
+                    await tx.store.delete(pk)
+                    deletedCounts[storeName] += 1
+                    // credit_statements 為本地計算衍生資料，不進雲端 sync_log
+                    if (!skipLog && storeName !== 'credit_statements') {
+                        deletedLogs.push({
+                            storeName,
+                            recordId: pk,
+                            data: {
+                                uuid: item.uuid,
+                                ledgerId: itemLedgerId,
+                            },
+                        })
+                    }
+                }
+                await tx.done
+            }
+
+            if (!skipLog && deletedLogs.length > 0) {
+                for (const entry of deletedLogs) {
+                    await this.logChange(
+                        'delete',
+                        entry.storeName,
+                        entry.recordId,
+                        entry.data
+                    )
+                }
+            }
+
+            return {
+                ledgerId: targetLedgerId,
+                deletedCounts,
+            }
+        })
+    }
+
+    /**
+     * 清除所有本機資料（恢復原廠初始狀態）：
+     * - 清空全部 14 張資料庫表（IndexedDB 或 Android 原生 SQLite，含外部附件檔）
+     * - 清除所有應用程式 localStorage 鍵值與 SQLite _kv_backup 鏡像
+     * - 重建乾淨的預設帳本（id = 1），避免頁面重載後缺少主帳本
+     * @param {{ bypassLock?: boolean, preserveVersionMarkers?: boolean, clearAiFlags?: boolean }} [options={}]
+     */
+    async clearAllLocalData(options = {}) {
+        const {
+            bypassLock = false,
+            preserveVersionMarkers = true,
+            clearAiFlags = true,
+        } = options || {}
+
+        const execute = async () => {
+            const allStores = [
+                'records',
+                'accounts',
+                'contacts',
+                'debts',
+                'recurring_transactions',
+                'amortizations',
+                'credit_statements',
+                'groupMeta',
+                'files',
+                'ledgers',
+                'settings',
+                'sync_log',
+                'themes',
+                'plugins',
+            ]
+
+            if (!this.useLocalStorage) {
+                if (!this.db) {
+                    await this.init()
+                }
+                for (const storeName of allStores) {
+                    if (
+                        this.db.objectStoreNames &&
+                        typeof this.db.objectStoreNames.contains ===
+                            'function' &&
+                        !this.db.objectStoreNames.contains(storeName)
+                    ) {
+                        continue
+                    }
+                    const tx = this.db.transaction(storeName, 'readwrite')
+                    await tx.store.clear()
+                    await tx.done
+                }
+
+                // 重建乾淨預設帳本 (id = 1)，維持全站預設帳本不變量
+                if (
+                    !this.db.objectStoreNames ||
+                    typeof this.db.objectStoreNames.contains !== 'function' ||
+                    this.db.objectStoreNames.contains('ledgers')
+                ) {
+                    const txLedger = this.db.transaction('ledgers', 'readwrite')
+                    await txLedger.store.put({
+                        id: 1,
+                        uuid: this.generateUUID(),
+                        name: '預設帳本',
+                        icon: 'fa-solid fa-book',
+                        color: '#334A52',
+                        type: 'personal',
+                        createdAt: Date.now(),
+                    })
+                    await txLedger.done
+                }
+            }
+
+            // 清除所有應用程式寫入的 localStorage 鍵（並經 NativeSqlite mirror 同步清空 _kv_backup）
+            if (typeof localStorage !== 'undefined') {
+                const keepKeys = new Set(
+                    preserveVersionMarkers
+                        ? ['app-current-version', 'app-last-seen-version']
+                        : []
+                )
+                const appKeyPatterns = [
+                    /^activeLedgerId$/,
+                    /^customCategories$/,
+                    /^quickSelectRecords$/,
+                    /^invoice_carrier_code$/,
+                    /^jijun_retirement_params$/,
+                    /^records(_backup)?$/,
+                    /^AllTheData(_backup)?$/,
+                    /^ledgers$/,
+                    /^import_emergency_snapshot/,
+                    /^(monthlyBudget|categoryBudgets|categoryBudgetOrder|excludedBudgetCategories)(_.*)?$/,
+                    /^sync_/,
+                    /^easy_accounting_/,
+                    /^guide_/,
+                    /^plugin_/,
+                    /^ad_free_until$/,
+                    /^reward_/,
+                ]
+                if (clearAiFlags) {
+                    appKeyPatterns.push(/^ai_/)
+                }
+                if (!preserveVersionMarkers) {
+                    appKeyPatterns.push(/^app-(current|last-seen)-version$/)
+                }
+
+                const keysToRemove = []
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i)
+                    if (!k || keepKeys.has(k)) continue
+                    if (appKeyPatterns.some(re => re.test(k))) {
+                        keysToRemove.push(k)
+                    }
+                }
+                for (const k of keysToRemove) {
+                    try {
+                        localStorage.removeItem(k)
+                    } catch (_) {}
+                }
+            }
+
+            this._maxSyncLogTimestamp = 0
+            this.setActiveLedger(1)
+
+            return { cleared: true }
+        }
+
+        if (!bypassLock && this._syncLockRunner) {
+            return this._syncLockRunner(execute)
+        }
+        return execute()
     }
 
     // 獲取所有記錄（用於匯出，包含所有帳本）
@@ -3896,11 +4562,12 @@ class DataService {
             validLedgerIds.has(g.ledgerId)
         )
 
-        // 建立帳戶/聯絡人/欠款/群組 UUID 查找表
+        // 建立帳戶/聯絡人/欠款/群組/分期 UUID 查找表
         const accountUuidMap = new Map(rawAccounts.map(a => [a.id, a.uuid]))
         const contactUuidMap = new Map(rawContacts.map(c => [c.id, c.uuid]))
         const debtUuidMap = new Map(rawDebts.map(d => [d.id, d.uuid]))
         const groupUuidMap = new Map(groupMetaList.map(g => [g.id, g.uuid]))
+        const amortUuidMap = new Map(amortizations.map(a => [a.id, a.uuid]))
 
         // 補全所有外鍵 UUID，確保跨裝置同步時能正確對應
         const records = rawRecords.map(r => ({
@@ -3910,6 +4577,22 @@ class DataService {
                 r.accountUuid || accountUuidMap.get(r.accountId) || null,
             debtUuid: r.debtUuid || debtUuidMap.get(r.debtId) || null,
             groupUuid: r.groupUuid || groupUuidMap.get(r.groupId) || null,
+            ...(r.contactId != null
+                ? {
+                      contactUuid:
+                          r.contactUuid ||
+                          contactUuidMap.get(r.contactId) ||
+                          null,
+                  }
+                : {}),
+            ...(r.amortizationId != null
+                ? {
+                      amortizationUuid:
+                          r.amortizationUuid ||
+                          amortUuidMap.get(r.amortizationId) ||
+                          null,
+                  }
+                : {}),
         }))
         const accounts = rawAccounts.map(a => ({
             ...a,
@@ -3935,6 +4618,11 @@ class DataService {
         let hiddenCategories = null
         const budgetSettingsMap = {}
         let budgetSettings = null
+        let files = []
+        let exportedSettings
+        let recurringOrderMap = {}
+        let pinnedAccountsMap = {}
+        let userLocalData = {}
 
         if (!isSharedSync) {
             customCategories =
@@ -3981,7 +4669,7 @@ class DataService {
                         if (!budgetSettings) budgetSettings = s.value
                     } else {
                         const parts = s.key.split('_')
-                        const lId = parseInt(parts[2])
+                        const lId = parseInt(parts[parts.length - 1], 10)
                         if (
                             isNaN(lId) ||
                             validLedgerIds.size === 0 ||
@@ -4000,27 +4688,51 @@ class DataService {
                 budgetSettings =
                     budgetSettingsMap[`budget_settings_${this.activeLedgerId}`]
             }
-        }
 
-        const advancedAccountModeEnabled = await this.getSetting(
-            'advancedAccountModeEnabled'
-        )
-        const debtManagementEnabled = await this.getSetting(
-            'debtManagementEnabled'
-        )
-        const groupManagementEnabled = await this.getSetting(
-            'groupManagementEnabled'
-        )
+            // 雲端個人備份一併納入聯絡人頭像等附件檔（僅匯出個人帳本聯絡人所參照的檔案，不外洩共用帳本頭像）
+            const referencedFileIds = new Set(
+                rawContacts
+                    .map(c => c.avatarFileId)
+                    .filter(id => id !== null && id !== undefined)
+            )
+            files =
+                referencedFileIds.size > 0
+                    ? await this._exportFilesAsDataUrls(referencedFileIds)
+                    : []
 
-        return {
-            version: '2.3.0',
-            exportDate: new Date().toISOString(),
-            settings: {
+            const prefBundle = await this._collectPreferencesForExport(
+                validLedgerIds.size > 0 ? validLedgerIds : null
+            )
+            exportedSettings = prefBundle.settings
+            recurringOrderMap = prefBundle.recurringOrderMap
+            pinnedAccountsMap = prefBundle.pinnedAccountsMap
+            userLocalData = prefBundle.userLocalData
+        } else {
+            const advancedAccountModeEnabled = await this.getSetting(
+                'advancedAccountModeEnabled'
+            )
+            const debtManagementEnabled = await this.getSetting(
+                'debtManagementEnabled'
+            )
+            const groupManagementEnabled = await this.getSetting(
+                'groupManagementEnabled'
+            )
+            const amortizationEnabled = await this.getSetting(
+                'amortizationEnabled'
+            )
+            exportedSettings = {
                 advancedAccountModeEnabled:
                     advancedAccountModeEnabled?.value || false,
                 debtManagementEnabled: debtManagementEnabled?.value || false,
                 groupManagementEnabled: groupManagementEnabled?.value || false,
-            },
+                amortizationEnabled: amortizationEnabled?.value || false,
+            }
+        }
+
+        return {
+            version: '2.3.0',
+            exportDate: new Date().toISOString(),
+            settings: exportedSettings,
             activeLedgerId: this.activeLedgerId,
             ledgers,
             accounts,
@@ -4034,11 +4746,15 @@ class DataService {
             ...(isSharedSync
                 ? {}
                 : {
+                      files,
                       customCategories,
                       categoryOrder,
                       hiddenCategories,
                       budgetSettingsMap,
                       budgetSettings,
+                      recurringOrderMap,
+                      pinnedAccountsMap,
+                      userLocalData,
                   }),
             metadata: {
                 totalRecords: records.length,

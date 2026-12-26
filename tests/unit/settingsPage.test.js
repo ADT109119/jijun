@@ -961,3 +961,125 @@ describe('SettingsPage - 帳務功能 toggles 與偏好入口', () => {
         webPage.destroy()
     })
 })
+
+describe('SettingsPage - 清除與刪除資料功能 (showDeleteDataModal)', () => {
+    let app, page, dataService
+
+    beforeEach(() => {
+        const ctx = makeApp()
+        app = ctx.app
+        dataService = ctx.dataService
+        dataService.getLedgerDataSummary = vi.fn(async () => ({
+            ledgerId: 1,
+            records: 5,
+            debts: 1,
+            groups: 0,
+            recurring: 2,
+            amortizations: 0,
+            total: 8,
+        }))
+        dataService.clearLedgerData = vi.fn(async () => ({
+            ledgerId: 1,
+            deletedCounts: { records: 5 },
+        }))
+        dataService.clearAllLocalData = vi.fn(async () => ({ cleared: true }))
+        app.ledgerManager = {
+            getActiveLedger: vi.fn(() => ({ id: 1, name: '預設帳本' })),
+        }
+        app.syncService = {
+            isSignedIn: vi.fn(() => false),
+            isSelfHostMode: vi.fn(() => false),
+            signOut: vi.fn(async () => {}),
+            deleteAllCloudData: vi.fn(async () => ({
+                provider: 'gdrive',
+                deletedFiles: 3,
+            })),
+        }
+        app.reloadAppData = vi.fn(async () => {})
+        page = new SettingsPage(app)
+    })
+
+    it('資料管理區塊應顯示「清除與刪除資料」按鈕，點擊開啟分級刪除視窗', async () => {
+        await page.render()
+        const btn = modalOf('delete-data-btn')
+        expect(btn).not.toBeNull()
+        btn.click()
+        await flushAll()
+
+        const modal = modalOf('delete-data-modal')
+        expect(modal).not.toBeNull()
+        expect(modal.textContent).toContain('清空目前帳本資料')
+        expect(modal.textContent).toContain('5 筆紀錄')
+        expect(modal.textContent).toContain('清除所有本機資料')
+        expect(modalOf('delete-cloud-data-btn').disabled).toBe(true)
+    })
+
+    it('點擊「清空目前帳本資料」並確認後呼叫 clearLedgerData 與 reloadAppData', async () => {
+        await page.showDeleteDataModal()
+        modalOf('clear-current-ledger-btn').click()
+        await flush()
+
+        modalOf('settings-confirm-ok').click()
+        await flushAll()
+
+        expect(dataService.clearLedgerData).toHaveBeenCalledTimes(1)
+        expect(app.reloadAppData).toHaveBeenCalledTimes(1)
+        expect(showToast).toHaveBeenCalledWith(
+            expect.stringContaining('已清空「預設帳本」'),
+            'success'
+        )
+    })
+
+    it('「清除所有本機資料」需輸入「刪除」解鎖確認按鈕，確認後登出雲端、刪 AI 模型並呼叫 clearAllLocalData', async () => {
+        app.syncService.isSignedIn.mockReturnValue(true)
+        app.aiService.isModelDownloaded.mockReturnValue(true)
+        await page.showDeleteDataModal()
+
+        expect(modalOf('delete-ai-model-checkbox')?.checked).toBe(true)
+        modalOf('reset-all-local-data-btn').click()
+        await flush()
+
+        const input = modalOf('danger-confirm-input')
+        const okBtn = modalOf('danger-confirm-ok')
+        expect(okBtn.disabled).toBe(true)
+
+        // 輸入不正確文字時維持停用
+        input.value = '錯的'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        expect(okBtn.disabled).toBe(true)
+
+        // 輸入「刪除」解鎖並執行
+        input.value = '刪除'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        expect(okBtn.disabled).toBe(false)
+
+        okBtn.click()
+        await flushAll()
+
+        expect(app.syncService.signOut).toHaveBeenCalledTimes(1)
+        expect(app.aiService.deleteModel).toHaveBeenCalledTimes(1)
+        expect(dataService.clearAllLocalData).toHaveBeenCalledTimes(1)
+    })
+
+    it('已登入雲端時可刪除雲端備份與同步資料，預設一併登出雲端', async () => {
+        app.syncService.isSignedIn.mockReturnValue(true)
+        await page.showDeleteDataModal()
+
+        const cloudBtn = modalOf('delete-cloud-data-btn')
+        expect(cloudBtn.disabled).toBe(false)
+        cloudBtn.click()
+        await flush()
+
+        const input = modalOf('danger-confirm-input')
+        const okBtn = modalOf('danger-confirm-ok')
+        input.value = 'DELETE'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        expect(okBtn.disabled).toBe(false)
+
+        okBtn.click()
+        await flushAll()
+
+        expect(app.syncService.deleteAllCloudData).toHaveBeenCalledTimes(1)
+        expect(app.syncService.signOut).toHaveBeenCalledTimes(1)
+    })
+})

@@ -329,4 +329,53 @@ describe('AddPage - 面板獨立開啟與互斥空值安全防護', () => {
         expect(toggleGroupBtn.getAttribute('aria-pressed')).toBe('false')
         expect(tagsBar.classList.contains('hidden')).toBe(true)
     })
+
+    it('欠款與群組 Modal 掛載於 #add-page-wrapper 之外（不被 z-40 底部工具列遮擋），開啟時套用漸變與滑動動畫', async () => {
+        app.dataService.getGroups.mockResolvedValue([
+            { id: 'g1', name: '日本旅遊', settled: false, netAmount: -1200, recordCount: 2, dateTo: '2026-12-20' },
+        ])
+        app.dataService.getSetting.mockImplementation(async key => {
+            if (key === 'debtManagementEnabled') return { value: true }
+            if (key === 'groupManagementEnabled') return { value: true }
+            if (key === 'amortizationEnabled') return { value: false }
+            if (key === 'calculatorModeEnabled') return { value: true }
+            return null
+        })
+
+        await addPage.render(new URLSearchParams())
+
+        const wrapper = container.querySelector('#add-page-wrapper')
+        const debtPanel = container.querySelector('#debt-panel')
+        const groupPanel = container.querySelector('#group-panel')
+
+        // 不應被包在 #add-page-wrapper (z-20) 裡，避免被 #bottom-nav (z-40) 遮住底部按鈕
+        expect(wrapper.contains(debtPanel)).toBe(false)
+        expect(wrapper.contains(groupPanel)).toBe(false)
+        expect(debtPanel.classList.contains('z-50')).toBe(true)
+        expect(groupPanel.classList.contains('z-50')).toBe(true)
+        expect(debtPanel.querySelector('.modal-safe-bottom')).not.toBeNull()
+        expect(groupPanel.querySelector('.modal-safe-bottom')).not.toBeNull()
+
+        // 開啟欠款 Modal：應套用 animate-fade-in 與 animate-slide-up
+        container.querySelector('#toggle-debt-btn').click()
+        await new Promise(r => setTimeout(r, 0))
+        expect(debtPanel.classList.contains('animate-fade-in')).toBe(true)
+        expect(
+            debtPanel
+                .querySelector('.add-modal-sheet')
+                .classList.contains('animate-slide-up')
+        ).toBe(true)
+        container.querySelector('#close-debt-panel').click()
+        expect(debtPanel.classList.contains('hidden')).toBe(true)
+
+        // 開啟群組 Modal：應套用 animate-fade-in 與 animate-slide-up
+        container.querySelector('#toggle-group-btn').click()
+        await new Promise(r => setTimeout(r, 0))
+        expect(groupPanel.classList.contains('animate-fade-in')).toBe(true)
+        expect(
+            groupPanel
+                .querySelector('.add-modal-sheet')
+                .classList.contains('animate-slide-up')
+        ).toBe(true)
+    })
 })

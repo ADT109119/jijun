@@ -492,6 +492,27 @@ export async function handleMe(request, ctx, corsHeaders) {
 }
 
 /**
+ * DELETE /api/selfhost/me/data（需 auth）
+ * 清空目前登入使用者的個人雲端備份與同步日誌（不刪除帳號本身，也不受 CLI-only 管理模式阻擋）
+ * → 200 { cleared: true, deletedBackups, deletedDeviceLogs, deletedSyncChanges }
+ */
+export async function handleClearMyData(request, ctx, corsHeaders) {
+    const user = await authenticate(request, ctx.store)
+    if (!user) {
+        return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders)
+    }
+    const counts = await ctx.store.clearUserCloudData(user.id)
+    return jsonResponse(
+        {
+            cleared: true,
+            ...counts,
+        },
+        200,
+        corsHeaders
+    )
+}
+
+/**
  * POST /api/selfhost/devices/register（需 auth）
  * Body: { deviceId }
  * → 200 { deviceId }
@@ -1558,6 +1579,9 @@ export async function handleSelfHostRoute(request, ctx) {
         }
         if (method === 'GET' && pathname === '/api/selfhost/me') {
             return await handleMe(request, ctx, corsHeaders)
+        }
+        if (method === 'DELETE' && pathname === '/api/selfhost/me/data') {
+            return await handleClearMyData(request, ctx, corsHeaders)
         }
         if (
             method === 'POST' &&

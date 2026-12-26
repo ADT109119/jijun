@@ -501,6 +501,13 @@ export class SyncSettingsPage {
                         ${retentionNote}
                     </p>
                 </div>
+
+                <!-- Delete Cloud Data -->
+                <div class="border-t border-wabi-border pt-3">
+                    <button id="sync-delete-cloud-data-btn" class="w-full py-2 text-wabi-expense hover:bg-wabi-expense/10 text-xs font-medium border border-wabi-expense/35 rounded-lg transition-colors flex items-center justify-center gap-1.5">
+                        <i class="fa-solid fa-trash-can"></i> 刪除 ${channelName} 所有個人備份與同步資料
+                    </button>
+                </div>
             </div>
 
             <!-- Multi-device Sync -->
@@ -1192,6 +1199,43 @@ export class SyncSettingsPage {
                 } else {
                     ss.stopAutoSync()
                     showToast('已停用自動同步', 'info')
+                }
+            })
+        }
+
+        // Delete all cloud backups & sync logs
+        const deleteCloudDataBtn = document.getElementById(
+            'sync-delete-cloud-data-btn'
+        )
+        if (deleteCloudDataBtn) {
+            deleteCloudDataBtn.addEventListener('click', async () => {
+                const channelName = ss.isSelfHostMode()
+                    ? '自架伺服器'
+                    : 'Google Drive'
+                if (
+                    !(await customConfirm(
+                        `確定要刪除 ${channelName} 上的所有個人備份與同步日誌嗎？\n\n此操作無法復原（不會刪除本機資料，共用帳本請至帳本管理個別處理）。`,
+                        '刪除雲端資料'
+                    ))
+                )
+                    return
+                const origHtml = deleteCloudDataBtn.innerHTML
+                try {
+                    deleteCloudDataBtn.disabled = true
+                    deleteCloudDataBtn.innerHTML =
+                        '<i class="fa-solid fa-spinner fa-spin"></i> 刪除中...'
+                    const res = await ss.deleteAllCloudData()
+                    const detail =
+                        res?.provider === 'gdrive'
+                            ? `已刪除 ${res.deletedFiles || 0} 個雲端檔案`
+                            : `已清除 ${res?.deletedBackups || 0} 份雲端備份與同步日誌`
+                    showToast(`雲端資料已刪除（${detail}）`, 'success')
+                    await this.render()
+                } catch (err) {
+                    console.error('Delete cloud data error:', err)
+                    showToast('刪除雲端資料失敗：' + err.message, 'error')
+                    deleteCloudDataBtn.disabled = false
+                    deleteCloudDataBtn.innerHTML = origHtml
                 }
             })
         }
