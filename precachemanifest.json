@@ -1,12 +1,10 @@
 {
-  "version": "2.1.10.1",
-  "buildHash": "a6198f7a",
+  "version": "2.1.10.2",
+  "buildHash": "8b29e603",
   "assets": [
-    "/assets/main-CEA-d9_N.js",
+    "/assets/main-DhcUnvf-.js",
     "/assets/rolldown-runtime-XKyaHtl9.js",
-    "/assets/main-Dzfki4TO.css",
-    "/assets/polyfills-legacy-DknM1blB.js",
-    "/assets/main-legacy-CwZtFFRg.js",
+    "/assets/main-CT73zN4P.css",
     "/assets/fa-brands-400-C99Yv4gD.woff2",
     "/assets/fa-regular-400-OOsPf1xj.woff2",
     "/assets/fa-solid-900-DAI24fNt.woff2",
@@ -17,6 +15,7 @@
     "/assets/inter-latin-700-normal-Yt3aPRUw.woff2",
     "/assets/noto-sans-tc-chinese-traditional-400-normal-ijqRPkq_.woff2",
     "/assets/noto-sans-tc-chinese-traditional-500-normal-CI7IWX24.woff2",
-    "/assets/noto-sans-tc-chinese-traditional-700-normal-C8s0_Inz.woff2"
+    "/assets/noto-sans-tc-chinese-traditional-700-normal-C8s0_Inz.woff2",
+    "/themes/dark.json"
   ]
 }
