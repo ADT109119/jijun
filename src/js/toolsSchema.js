@@ -25,7 +25,7 @@
 
 export const TOOLS_SCHEMA = {
     protocol: 'jijun-tool-calling',
-    version: '2.0-draft',
+    version: '2.1-draft',
     // BEGIN GENERATED FROM tools.schema.json (gen/gen_js_tools.py) — DO NOT EDIT MANUALLY
     tools: [
     {
@@ -57,6 +57,12 @@ export const TOOLS_SCHEMA = {
                 date:                 {
                     type: "string",
                     description: "ISO 8601 格式日期，例如 YYYY-MM-DD",
+                },
+                group:                 {
+                    type: "string",
+                    enum_source: "group",
+                    optional_in_prompt: true,
+                    description: "選填：關聯的分帳或專案群組名稱",
                 },
             },
             required: ["amount", "category", "account", "type", "date"],
@@ -267,11 +273,101 @@ export const TOOLS_SCHEMA = {
             }],
             note: "period 一律用 enum，模型不算日期；app 端用既有 getCurrentDateAnchor 同一套邏輯解析",
         },
+    },
+    {
+        name: "create_group",
+        description: "建立新的分帳或專案群組",
+        phase: "p2",
+        kind: "action",
+        parameters:         {
+            type: "object",
+            properties:             {
+                name:                 {
+                    type: "string",
+                    description: "群組名稱，例如 東京旅遊、室友分帳",
+                },
+            },
+            required: ["name"],
+        },
+        validation:         {
+            additional_properties: false,
+        },
+    },
+    {
+        name: "add_to_group",
+        description: "新增一筆消費或收入並直接歸入指定群組",
+        phase: "p2",
+        kind: "action",
+        parameters:         {
+            type: "object",
+            properties:             {
+                group:                 {
+                    type: "string",
+                    enum_source: "group",
+                    description: "目標群組名稱",
+                },
+                amount:                 {
+                    type: "number",
+                },
+                category:                 {
+                    type: "string",
+                    enum_source: "category",
+                },
+                account:                 {
+                    type: "string",
+                    enum_source: "account",
+                },
+                description:                 {
+                    type: "string",
+                },
+                type:                 {
+                    type: "string",
+                    enum: ["expense", "income"],
+                },
+                date:                 {
+                    type: "string",
+                    description: "ISO 8601 格式日期，僅日期精度，例如 YYYY-MM-DD",
+                },
+            },
+            required: ["group", "amount", "category", "account", "type", "date"],
+        },
+        validation:         {
+            amount: "gt0",
+            date: "yyyy-mm-dd",
+            additional_properties: false,
+            runtime_optional: ["date", "category", "account", "type"],
+        },
+    },
+    {
+        name: "chat_reply",
+        description: "直接以自然語言回覆使用者（閒聊、問候、功能詢問或釐清問題，不修改帳務資料）",
+        phase: "p3",
+        kind: "reply",
+        parameters:         {
+            type: "object",
+            properties:             {
+                message:                 {
+                    type: "string",
+                    description: "回覆給使用者的繁體中文訊息",
+                },
+                intent:                 {
+                    type: "string",
+                    enum: ["chitchat", "help", "clarify", "out_of_scope"],
+                    description: "回覆意圖類型",
+                },
+            },
+            required: ["message"],
+        },
+        validation:         {
+            additional_properties: false,
+        },
     }
     ],
     contexts: {
     add_page: ["add_record", "transfer", "add_debt", "settle_debt", "add_recurring"],
     stats_page: ["query_stats"],
+    assistant: ["add_record", "transfer", "add_debt", "settle_debt", "create_group", "add_to_group", "add_recurring", "query_stats", "chat_reply"],
+    receipt_scan: ["add_record"],
 },
     dynamicEnumSources: {
     category:     {
@@ -283,12 +379,78 @@ export const TOOLS_SCHEMA = {
     contact:     {
         maxItems: 12,
     },
+    group:     {
+        maxItems: 12,
+    },
 }
     // END GENERATED FROM tools.schema.json
 }
 
 /** @type {Object<string, object>} tool 名稱 → 定義 */
 export const TOOLS_BY_NAME = Object.fromEntries(TOOLS_SCHEMA.tools.map(t => [t.name, t]))
+
+/**
+ * 依據使用者實際開啟的 App 功能開關，動態決定 Prompt 與推論層應開放的工具清單。
+ * 對應 DataService settings 鍵：
+ * - advancedAccountModeEnabled（多帳戶模式）→ transfer
+ * - debtManagementEnabled（欠款管理）→ add_debt, settle_debt
+ * - groupManagementEnabled（群組功能）→ create_group, add_to_group（及 add_record.group）
+ * - recurringEnabled（預設 true，獨立功能）→ add_recurring
+ * - statsEnabled（預設 true）→ query_stats
+ * - chatEnabled（預設 true）→ chat_reply
+ *
+ * @param {object} [featureFlags]
+ * @returns {string[]}
+ */
+export function resolveEnabledTools(featureFlags = {}) {
+    const flags = featureFlags && typeof featureFlags === 'object' ? featureFlags : {}
+    const tools = ['add_record']
+    if (flags.advancedAccountModeEnabled) {
+        tools.push('transfer')
+    }
+    if (flags.debtManagementEnabled) {
+        tools.push('add_debt', 'settle_debt')
+    }
+    if (flags.groupManagementEnabled) {
+        tools.push('create_group', 'add_to_group')
+    }
+    if (flags.recurringEnabled !== false) {
+        tools.push('add_recurring')
+    }
+    if (flags.statsEnabled !== false) {
+        tools.push('query_stats')
+    }
+    if (flags.chatEnabled !== false) {
+        tools.push('chat_reply')
+    }
+    return tools
+}
+
+/**
+ * 依實際開放的 toolNames 裁切動態 enum 池，避免未開啟功能的資料（如聯絡人、群組）浪費 Prompt token
+ * @param {string[]} toolNames
+ * @param {Object<string, string[]>} [enums]
+ * @returns {Object<string, string[]>}
+ */
+export function pruneEnumsForTools(toolNames, enums = {}) {
+    const allowed = new Set(Array.isArray(toolNames) ? toolNames : [])
+    const pruned = {}
+    if (Array.isArray(enums.category)) pruned.category = enums.category
+    if (Array.isArray(enums.account)) pruned.account = enums.account
+    if (
+        (allowed.has('add_debt') || allowed.has('settle_debt')) &&
+        Array.isArray(enums.contact)
+    ) {
+        pruned.contact = enums.contact
+    }
+    if (
+        (allowed.has('create_group') || allowed.has('add_to_group')) &&
+        Array.isArray(enums.group)
+    ) {
+        pruned.group = enums.group
+    }
+    return pruned
+}
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
 
@@ -326,11 +488,52 @@ function normalizeDate(value) {
  * 把 schema 定義渲染成 prompt 用的結構（enum_source → 實際清單）
  * @private
  */
-function renderToolDef(tool, enums, descriptions = {}) {
+function renderToolDef(tool, enums, descriptions = {}, sharedEnums = false) {
+    if (sharedEnums) {
+        const argsSpec = {}
+        const reqSet = new Set(tool.parameters.required)
+        for (const [key, prop] of Object.entries(tool.parameters.properties)) {
+            if (prop.optional_in_prompt && prop.enum_source && !Array.isArray(enums[prop.enum_source])) {
+                continue
+            }
+            if (prop.enum_source) {
+                const pool = enums[prop.enum_source]
+                if (!Array.isArray(pool)) {
+                    throw new Error(`tool ${tool.name} 欄位 ${key} 需要動態 enum 池 '${prop.enum_source}'，但未提供`)
+                }
+                const suffix = reqSet.has(key) ? '' : '?'
+                argsSpec[key] = `@${prop.enum_source}${suffix}`
+            } else if (prop.enum) {
+                argsSpec[key] = [...prop.enum]
+            } else if (prop.type === 'integer') {
+                argsSpec[key] =
+                    prop.minimum !== undefined && prop.maximum !== undefined
+                        ? `int(${prop.minimum}-${prop.maximum})`
+                        : 'int'
+            } else if (prop.type === 'number') {
+                argsSpec[key] = 'num'
+            } else if (key === 'date') {
+                argsSpec[key] = 'YYYY-MM-DD'
+            } else {
+                argsSpec[key] = 'str'
+            }
+        }
+        return {
+            name: tool.name,
+            desc: String(tool.description || '').split('（')[0],
+            args: argsSpec,
+            req: [...tool.parameters.required],
+        }
+    }
+
     const properties = {}
     for (const [key, prop] of Object.entries(tool.parameters.properties)) {
+        if (prop.optional_in_prompt && prop.enum_source && !Array.isArray(enums[prop.enum_source])) {
+            continue
+        }
         const rendered = {}
         for (const [k, v] of Object.entries(prop)) {
+            if (k === 'optional_in_prompt') continue
             if (k === 'enum_source') {
                 const pool = enums[v]
                 if (!Array.isArray(pool)) {
@@ -360,10 +563,11 @@ function renderToolDef(tool, enums, descriptions = {}) {
  * 組裝 system prompt（位元穩定）
  * @param {string[]} toolNames - tool 名稱清單（順序 = prompt 出現順序；單個 = v1 物件格式，多個 = JSON 陣列）
  * @param {Date} refDate - 錨定日期
- * @param {Object<string, string[]>} [enums] - {category, account, contact}（只含被用到的）
+ * @param {Object<string, string[]>} [enums] - {category, account, contact, group}（只含被用到的）
  * @param {object} [opts]
  * @param {boolean} [opts.weekday=true] - 前綴是否帶（星期X）（v2 決策：帶）
  * @param {boolean} [opts.compact=true] - JSON 是否無空格（true = 對齊 JSON.stringify 生產位元）
+ * @param {boolean} [opts.sharedEnums=false] - 多工具時集中輸出「可用清單」並以 ref 引用，省 ~60% token（對齊 v5 訓練格式）
  * @returns {string}
  */
 export function buildSystemPrompt(toolNames, refDate, enums = {}, opts = {}) {
@@ -373,6 +577,7 @@ export function buildSystemPrompt(toolNames, refDate, enums = {}, opts = {}) {
     const weekday = opts.weekday !== false
     const ruleText = typeof opts.ruleText === 'string' ? opts.ruleText : ''
     const descriptions = opts.descriptions && typeof opts.descriptions === 'object' ? opts.descriptions : {}
+    const useShared = Boolean(opts.sharedEnums) && toolNames.length > 1
     const dateObj = refDate instanceof Date ? refDate : new Date(refDate)
     const y = dateObj.getFullYear()
     const m = String(dateObj.getMonth() + 1).padStart(2, '0')
@@ -381,9 +586,13 @@ export function buildSystemPrompt(toolNames, refDate, enums = {}, opts = {}) {
     const defs = toolNames.map(name => {
         const tool = TOOLS_BY_NAME[name]
         if (!tool) throw new Error(`buildSystemPrompt: 未知 tool '${name}'`)
-        return renderToolDef(tool, enums, descriptions[name] || {})
+        return renderToolDef(tool, enums, descriptions[name] || {}, useShared)
     })
     const toolsJson = JSON.stringify(defs.length === 1 ? defs[0] : defs)
+    if (useShared) {
+        const sharedJson = JSON.stringify(enums)
+        return `今天是 ${y}-${m}-${d}${weekdayPart}。你是一個記帳助理。${ruleText}可用清單:${sharedJson}\n你被賦予了以下 tools:\n${toolsJson}`
+    }
     return `今天是 ${y}-${m}-${d}${weekdayPart}。你是一個記帳助理。${ruleText}你被賦予了以下 tools:\n${toolsJson}`
 }
 
@@ -467,6 +676,19 @@ export function validateCall(name, args, ctx = {}) {
     const tool = TOOLS_BY_NAME[name]
     if (!tool) {
         return { valid: false, needsConfirmation: false, issues: [`未知 tool: ${name}`], resolvedFrom }
+    }
+    if (
+        ctx.strictTools &&
+        Array.isArray(ctx.tools) &&
+        ctx.tools.length > 0 &&
+        !ctx.tools.includes(name)
+    ) {
+        return {
+            valid: false,
+            needsConfirmation: false,
+            issues: [`功能未開啟，禁止呼叫工具: ${name}`],
+            resolvedFrom,
+        }
     }
     if (typeof args !== 'object' || args === null || Array.isArray(args)) {
         return { valid: false, needsConfirmation: false, issues: ['args 不是物件'], resolvedFrom }
@@ -745,7 +967,7 @@ export function parseToolCalls(responseText, ctx = {}) {
             })
             continue
         }
-        const v = validateCall(resolved.name, resolved.args, { pools, tools })
+        const v = validateCall(resolved.name, resolved.args, { pools, tools, strictTools: Boolean(ctx.strictTools) })
         calls.push({ name: resolved.name, args: resolved.args, ...v })
     }
 
@@ -762,11 +984,16 @@ export function parseToolCalls(responseText, ctx = {}) {
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
                 const resolved = resolveParsed(parsed, tools)
                 if (resolved && resolved.args) {
+                    const fallbackValidation = validateCall(resolved.name, resolved.args, {
+                        pools,
+                        tools,
+                        strictTools: Boolean(ctx.strictTools),
+                    })
                     if (!calls.length) {
-                        calls.push({ name: resolved.name, args: resolved.args, ...validateCall(resolved.name, resolved.args, { pools, tools }) })
+                        calls.push({ name: resolved.name, args: resolved.args, ...fallbackValidation })
                     } else {
                         calls.length = 0
-                        calls.push({ name: resolved.name, args: resolved.args, ...validateCall(resolved.name, resolved.args, { pools, tools }) })
+                        calls.push({ name: resolved.name, args: resolved.args, ...fallbackValidation })
                     }
                 }
             }
@@ -777,4 +1004,135 @@ export function parseToolCalls(responseText, ctx = {}) {
         throw new Error('無法從 AI 輸出中提取 Tool Call 格式。原始輸出: ' + responseText)
     }
     return { calls, format: 'json' }
+}
+
+/**
+ * 解析完整 AI 助理回應（Protocol v2.1）：
+ * 同時支援「直接聊天純文字回覆」＋「0..N 個工具調用（多筆帳／多工具）」混合輸出。
+ * 若同一輪批次中先出現 create_group(name)，後續 add_to_group / add_record(group)
+ * 會自動把該新建群組納入暫時動態池，避免誤標為 needsConfirmation。
+ *
+ * @param {string} responseText - 模型或規則引擎輸出
+ * @param {object} [ctx]
+ * @param {Object<string, string[]>} [ctx.pools] - 動態 enum 池（category/account/contact/group）
+ * @param {string[]} [ctx.tools] - 當前情境允許的 tools
+ * @returns {{
+ *   replyText: string,
+ *   calls: Array<{name: string|null, args: object|null, valid: boolean, needsConfirmation: boolean, issues: string[], resolvedFrom: Object<string, string>}>,
+ *   format: 'json'|'compressed'|'text'|'mixed'
+ * }}
+ */
+export function parseAssistantResponse(responseText, ctx = {}) {
+    if (typeof responseText !== 'string' || !responseText.trim()) {
+        return { replyText: '', calls: [], format: 'text' }
+    }
+    const stripped = stripThinkingTags(responseText).trim()
+    if (!stripped) {
+        return { replyText: '', calls: [], format: 'text' }
+    }
+
+    const basePools = ctx.pools || {}
+    const tools =
+        Array.isArray(ctx.tools) && ctx.tools.length
+            ? ctx.tools
+            : TOOLS_SCHEMA.contexts.assistant
+
+    // 抽離 <tool_call> 之外的自然語言文字
+    const proseOutsideTags = stripped
+        .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, ' ')
+        .replace(/<\/?tool_call>/g, ' ')
+        .replace(/\s+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+
+    let calls = []
+    let format = 'text'
+    let hasToolContent =
+        stripped.includes('<tool_call>') ||
+        stripped.includes('[AMT]') ||
+        stripped.includes('[CAT]')
+
+    // 若無明確 tag，檢查是否包含 JSON 結構
+    if (!hasToolContent && stripped.includes('{')) {
+        const balanced = extractBalancedJson(stripped)
+        if (balanced) {
+            hasToolContent = true
+        }
+    }
+
+    if (hasToolContent) {
+        try {
+            const parsed = parseToolCalls(stripped, {
+                pools: basePools,
+                tools,
+                strictTools: Boolean(ctx.strictTools),
+            })
+            calls = parsed.calls
+            format = parsed.format
+        } catch (_) {
+            // 含有大括號但非合法 tool call（純文字含括號）→ 視為一般聊天回覆
+            return { replyText: stripped, calls: [], format: 'text' }
+        }
+    }
+
+    // 批次內新建群組連動：先出現 create_group(name) → 重新驗證後續群組相關 call
+    const createdGroupsInBatch = calls
+        .filter(c => c.name === 'create_group' && c.valid && c.args?.name)
+        .map(c => String(c.args.name).trim())
+        .filter(Boolean)
+
+    if (createdGroupsInBatch.length > 0) {
+        const mergedGroupPool = Array.from(
+            new Set([...(basePools.group || []), ...createdGroupsInBatch])
+        )
+        const augmentedPools = { ...basePools, group: mergedGroupPool }
+        calls = calls.map(c => {
+            if (
+                (c.name === 'add_to_group' || c.name === 'add_record') &&
+                c.args?.group
+            ) {
+                const v = validateCall(c.name, c.args, {
+                    pools: augmentedPools,
+                    tools,
+                })
+                return { name: c.name, args: c.args, ...v }
+            }
+            return c
+        })
+    }
+
+    // 分離 chat_reply 與實際動作／查詢 tool calls
+    const chatReplyMessages = []
+    const actionableCalls = []
+    for (const c of calls) {
+        if (c.name === 'chat_reply' && c.valid && c.args?.message) {
+            chatReplyMessages.push(String(c.args.message).trim())
+        } else {
+            actionableCalls.push(c)
+        }
+    }
+
+    // 若沒有 <tool_call> 標籤而是直接輸出裸 JSON，不把 JSON 字串誤當成 proseOutsideTags
+    const cleanProse =
+        stripped.includes('<tool_call>') || actionableCalls.length === 0
+            ? proseOutsideTags
+            : ''
+
+    const replyParts = [...chatReplyMessages]
+    if (cleanProse && !chatReplyMessages.includes(cleanProse)) {
+        replyParts.push(cleanProse)
+    }
+    const replyText = replyParts.join('\n\n').trim()
+
+    if (actionableCalls.length > 0 && replyText) {
+        format = 'mixed'
+    } else if (actionableCalls.length === 0) {
+        format = 'text'
+    }
+
+    return {
+        replyText,
+        calls: actionableCalls,
+        format,
+    }
 }

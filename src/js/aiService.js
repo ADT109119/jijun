@@ -3,7 +3,17 @@
  * 負責下載模型、初始化 wllama/端側推論引擎、動態組裝 Prompt (含日期錨定) 以及雙軌解析 Tool Call (JSON + 特殊 Token 壓縮格式)
  */
 
-import { buildSystemPrompt, parseToolCalls, extractBalancedJson } from './toolsSchema.js';
+import {
+    TOOLS_SCHEMA,
+    buildSystemPrompt,
+    parseToolCalls,
+    parseAssistantResponse,
+    extractBalancedJson,
+    validateCall,
+    capEnum,
+    resolveEnabledTools,
+    pruneEnumsForTools,
+} from './toolsSchema.js';
 import { CATEGORIES } from './categories.js';
 
 export const HF_GGUF_REPO = 'the-walking-fish/jijun-LM-GGUF';
@@ -129,6 +139,24 @@ export class AIService {
     setExperimentalEnabled(enabled) {
         if (typeof window === 'undefined') return;
         localStorage.setItem('ai_experimental_enabled', enabled ? 'true' : 'false');
+    }
+
+    /**
+     * 是否啟用多工具 LLM 推論（v5 多工具 GGUF 模型就緒時開啟；v4d 單工具模型預設 false，多工具由混合規則路由處理）
+     * @returns {boolean}
+     */
+    isMultiToolModelEnabled() {
+        if (typeof window === 'undefined') return false;
+        return localStorage.getItem('ai_multitool_llm_enabled') === 'true';
+    }
+
+    /**
+     * 設定是否啟用多工具 LLM 推論
+     * @param {boolean} enabled
+     */
+    setMultiToolModelEnabled(enabled) {
+        if (typeof window === 'undefined') return;
+        localStorage.setItem('ai_multitool_llm_enabled', enabled ? 'true' : 'false');
     }
 
     /**
@@ -709,6 +737,503 @@ export class AIService {
             result = this.applyLiteralCategoryGuardrail(result, rawText, categories);
         }
         return result;
+    }
+
+    /**
+     * Protocol v2.1 全功能助理入口：
+     * 支援多筆記帳、欠款（借出／借入／還款）、群組建立與加入、帳戶轉帳、週期交易、統計查詢與直接聊天回覆。
+     *
+     * 回傳格式：
+     * `{ replyText: string, calls: Array<ToolCall>, mode: 'llm'|'rules'|'hybrid', format: string }`
+     *
+     * @param {string} text - 使用者輸入的自然語言（可含多句／多筆）
+     * @param {object} [contextData] - { categories, accounts, contacts, groups, tools }
+     * @param {Date} [currentDate]
+     * @param {function} [onToken] - 串流輸出回呼
+     * @returns {Promise<{ replyText: string, calls: Array<object>, mode: string, format: string }>}
+     */
+    async parseAssistantInput(text, contextData = {}, currentDate = new Date(), onToken = null) {
+        if (!text || !text.trim()) {
+            throw new Error('請輸入要記帳或詢問的內容');
+        }
+
+        const sanitized = stripProtocolTags(text).trim();
+        const categories = Array.isArray(contextData.categories) ? contextData.categories : [];
+        const accounts = Array.isArray(contextData.accounts) ? contextData.accounts : [];
+        const contacts = Array.isArray(contextData.contacts) ? contextData.contacts : [];
+        const groups = Array.isArray(contextData.groups) ? contextData.groups : [];
+        const allowedTools =
+            Array.isArray(contextData.tools) && contextData.tools.length > 0
+                ? contextData.tools
+                : contextData.featureFlags
+                  ? resolveEnabledTools(contextData.featureFlags)
+                  : TOOLS_SCHEMA.contexts.assistant;
+
+        const catNames = Array.from(
+            new Set(
+                categories
+                    .map(c => (typeof c === 'string' ? c.trim() : c?.name?.trim() || ''))
+                    .filter(Boolean)
+            )
+        );
+        const accNames = Array.from(
+            new Set(
+                accounts
+                    .map(a => (typeof a === 'string' ? a.trim() : a?.name?.trim() || ''))
+                    .filter(Boolean)
+            )
+        );
+        const contactNames = capEnum(
+            Array.from(
+                new Set(
+                    contacts
+                        .map(c => (typeof c === 'string' ? c.trim() : c?.name?.trim() || ''))
+                        .filter(Boolean)
+                )
+            ),
+            TOOLS_SCHEMA.dynamicEnumSources.contact.maxItems
+        );
+        const groupNames = capEnum(
+            Array.from(
+                new Set(
+                    groups
+                        .map(g => (typeof g === 'string' ? g.trim() : g?.name?.trim() || ''))
+                        .filter(Boolean)
+                )
+            ),
+            TOOLS_SCHEMA.dynamicEnumSources.group.maxItems
+        );
+
+        const pools = pruneEnumsForTools(allowedTools, {
+            category: catNames,
+            account: accNames,
+            contact: contactNames,
+            group: groupNames,
+        });
+
+        // 路徑 1：若啟用 v5 多工具 LLM 且模型已下載 → 直接走全工具 Protocol v2.1 LLM 推論
+        if (this.isMultiToolModelEnabled() && this.isModelDownloaded()) {
+            try {
+                await this.initModel();
+                this.lastErrorStage = '';
+                const systemPrompt = buildSystemPrompt(allowedTools, currentDate, pools, {
+                    sharedEnums: true,
+                });
+                const promptText =
+                    `<|im_start|>system\n${systemPrompt}<|im_end|>\n` +
+                    `<|im_start|>user\n${sanitized}<|im_end|>\n<|im_start|>assistant\n`;
+                let responseText = '';
+                const completionOpts = {
+                    prompt: promptText,
+                    temperature: 0.15,
+                    max_tokens: 512,
+                    stop: ['<|im_end|>'],
+                };
+                if (typeof onToken === 'function') {
+                    completionOpts.stream = true;
+                    completionOpts.onData = chunk => {
+                        const piece =
+                            chunk?.choices?.[0]?.text ||
+                            chunk?.choices?.[0]?.delta?.content ||
+                            (typeof chunk === 'string' ? chunk : '');
+                        if (piece) {
+                            responseText += piece;
+                            onToken(piece, responseText);
+                        }
+                    };
+                }
+                const response = await this.wllama.createCompletion(completionOpts);
+                if (!responseText && response?.choices?.[0]?.text) {
+                    responseText = response.choices[0].text;
+                }
+                this.lastMode = 'llm';
+                const parsed = parseAssistantResponse(responseText, {
+                    pools,
+                    tools: allowedTools,
+                    strictTools: true,
+                });
+                return { ...parsed, mode: 'llm' };
+            } catch (err) {
+                console.warn('多工具 LLM 推論失敗，降級至智慧規則引擎:', err);
+            }
+        }
+
+        // 路徑 2：混合分流 — 先判斷是否為純聊天、多筆或非單純記帳工具
+        const clauses = splitMultiUtterance(sanitized);
+        const isSinglePlainRecordCandidate =
+            clauses.length === 1 &&
+            !matchChatIntent(sanitized) &&
+            !isSpecialToolClause(clauses[0], contactNames, groupNames);
+
+        // 單筆標準記帳且本地模型已下載 → 使用本地 58M v4d 模型推論（保留高語意分類精準度）
+        if (isSinglePlainRecordCandidate && this.isModelDownloaded()) {
+            try {
+                const single = await this.parseRecord(
+                    sanitized,
+                    catNames,
+                    accNames,
+                    currentDate,
+                    onToken
+                );
+                const args = {
+                    amount: single.amount,
+                    category: single.category,
+                    account: single.account,
+                    description: single.description,
+                    type: single.type,
+                    date: single.date || this.getCurrentDateAnchor(currentDate).YYYYMMDD,
+                };
+                const v = validateCall('add_record', args, { pools, tools: allowedTools });
+                return {
+                    replyText: '',
+                    calls: [{ name: 'add_record', args, ...v }],
+                    mode: this.lastMode,
+                    format: 'json',
+                };
+            } catch (_) {
+                // 單筆 LLM 推論或金額萃取失敗 → 交由下方多工具規則引擎兜底（必要時給出友善提示）
+            }
+        }
+
+        // 路徑 3：多筆／多工具／統計／聊天智慧規則引擎（v5 模型部署前即可全功能運作）
+        this.lastMode = 'rules';
+        return this._ruleMultiInference(
+            sanitized,
+            { categories, accounts, contacts, groups, pools, allowedTools },
+            currentDate
+        );
+    }
+
+    /**
+     * 多筆＋多工具＋聊天回覆智慧規則推論引擎
+     * @private
+     */
+    _ruleMultiInference(text, ctx, currentDate = new Date()) {
+        const { categories, accounts, pools, allowedTools } = ctx;
+        const dateStr = this.getCurrentDateAnchor(currentDate).YYYYMMDD;
+
+        // 1. 優先檢查純聊天／問候／使用詢問（無金額且無記帳／查詢工具意圖）
+        const chatReply = matchChatIntent(text);
+        if (chatReply) {
+            return {
+                replyText: chatReply,
+                calls: [],
+                mode: 'rules',
+                format: 'text',
+            };
+        }
+
+        const clauses = splitMultiUtterance(text);
+        const calls = [];
+        const notices = [];
+        const createdGroupNames = [];
+        let pendingDisabledGroupName = '';
+        const contactNames = pools.contact || [];
+        const groupNames = pools.group || [];
+
+        const pushDegradedRecord = (sourceClause, opts = {}) => {
+            if (!allowedTools.includes('add_record')) return false;
+            const amount = opts.amount ?? extractAmountFromText(sourceClause);
+            if (amount === null || !(amount > 0)) return false;
+            try {
+                const rec = this.extractToolCall(
+                    this._ruleInference(sourceClause, categories, accounts, currentDate),
+                    sourceClause,
+                    categories
+                );
+                const forcedType = opts.type || rec.type || 'expense';
+                const descPrefix = opts.notePrefix ? `${opts.notePrefix} ` : '';
+                const baseDesc = opts.description || rec.description || '';
+                const recArgs = {
+                    amount: amount,
+                    category: opts.category || rec.category || '其他',
+                    account: rec.account || '現金',
+                    description: `${descPrefix}${baseDesc}`.trim(),
+                    type: forcedType,
+                    date: opts.date || rec.date || dateStr,
+                };
+                const v = validateCall('add_record', recArgs, {
+                    pools,
+                    tools: allowedTools,
+                    strictTools: true,
+                });
+                calls.push({ name: 'add_record', args: recArgs, ...v });
+                return true;
+            } catch (_) {
+                return false;
+            }
+        };
+
+        for (const rawClause of clauses) {
+            const clause = rawClause.trim();
+            if (!clause) continue;
+
+            const clauseDate = resolveRelativeDateStr(clause, currentDate) || dateStr;
+            const activeGroups = Array.from(new Set([...groupNames, ...createdGroupNames]));
+            const mergedPools = pruneEnumsForTools(allowedTools, { ...pools, group: activeGroups });
+
+            // (a) 統計查詢
+            const statsCall = parseStatsClause(clause, categories, accounts);
+            if (statsCall && allowedTools.includes('query_stats')) {
+                const v = validateCall('query_stats', statsCall, {
+                    pools: mergedPools,
+                    tools: allowedTools,
+                    strictTools: true,
+                });
+                calls.push({ name: 'query_stats', args: statsCall, ...v });
+                continue;
+            }
+
+            // (b) 建立群組（若未開啟群組功能，將群組名稱轉入後續記帳備註，絕不呼叫停用工具）
+            const groupCreate = parseCreateGroupClause(clause);
+            if (groupCreate) {
+                if (allowedTools.includes('create_group')) {
+                    const vCreate = validateCall(
+                        'create_group',
+                        { name: groupCreate.name },
+                        { pools: mergedPools, tools: allowedTools, strictTools: true }
+                    );
+                    calls.push({
+                        name: 'create_group',
+                        args: { name: groupCreate.name },
+                        ...vCreate,
+                    });
+                    createdGroupNames.push(groupCreate.name);
+
+                    if (groupCreate.remainder && extractAmountFromText(groupCreate.remainder) !== null) {
+                        const recRaw = this._ruleInference(
+                            groupCreate.remainder,
+                            categories,
+                            accounts,
+                            currentDate
+                        );
+                        try {
+                            const rec = this.extractToolCall(recRaw, groupCreate.remainder, categories);
+                            const addGrpArgs = {
+                                group: groupCreate.name,
+                                amount: rec.amount,
+                                category: rec.category,
+                                account: rec.account,
+                                description: rec.description,
+                                type: rec.type,
+                                date: rec.date || clauseDate,
+                            };
+                            const vGrp = validateCall('add_to_group', addGrpArgs, {
+                                pools: pruneEnumsForTools(allowedTools, {
+                                    ...pools,
+                                    group: Array.from(new Set([...activeGroups, groupCreate.name])),
+                                }),
+                                tools: allowedTools,
+                                strictTools: true,
+                            });
+                            calls.push({ name: 'add_to_group', args: addGrpArgs, ...vGrp });
+                        } catch (_) {
+                            /* 忽略無法解析的殘句 */
+                        }
+                    }
+                } else {
+                    pendingDisabledGroupName = groupCreate.name;
+                    if (groupCreate.remainder && extractAmountFromText(groupCreate.remainder) !== null) {
+                        pushDegradedRecord(groupCreate.remainder, {
+                            notePrefix: groupCreate.name,
+                            date: clauseDate,
+                        });
+                        pendingDisabledGroupName = '';
+                    } else if (clauses.length === 1) {
+                        notices.push(
+                            `目前尚未開啟群組功能，無法建立「${groupCreate.name}」群組；若需分帳群組請先至設定開啟，或直接口述金額記帳。`
+                        );
+                    }
+                }
+                continue;
+            }
+
+            // (c) 還款 settle_debt（若未開啟欠款功能，降級為一般收支 add_record 並將還款對象關係保留在備註）
+            const settleArgs = parseSettleDebtClause(clause, contactNames, clauseDate);
+            if (settleArgs) {
+                if (allowedTools.includes('settle_debt')) {
+                    const v = validateCall('settle_debt', settleArgs, {
+                        pools: mergedPools,
+                        tools: allowedTools,
+                        strictTools: true,
+                    });
+                    calls.push({ name: 'settle_debt', args: settleArgs, ...v });
+                } else {
+                    const isReceiving = /(?:還我|還了我|收到)/.test(clause);
+                    const cleanNote = cleanRuleDescription(clause, { isIncome: isReceiving });
+                    pushDegradedRecord(clause, {
+                        amount: settleArgs.amount,
+                        type: isReceiving ? 'income' : 'expense',
+                        description: cleanNote || `${settleArgs.contact} 還款`,
+                        date: clauseDate,
+                    });
+                }
+                continue;
+            }
+
+            // (d) 欠款 add_debt（若未開啟欠款功能，降級為一般記帳 add_record，保留類別、金額並把欠款關係寫入備註）
+            const debtArgs = parseAddDebtClause(clause, contactNames, clauseDate);
+            if (debtArgs) {
+                if (allowedTools.includes('add_debt')) {
+                    const v = validateCall('add_debt', debtArgs, {
+                        pools: mergedPools,
+                        tools: allowedTools,
+                        strictTools: true,
+                    });
+                    calls.push({ name: 'add_debt', args: debtArgs, ...v });
+                } else {
+                    const isBorrow = debtArgs.direction === 'borrow';
+                    const cleanNote = cleanRuleDescription(clause, { isIncome: isBorrow });
+                    const fallbackNote =
+                        cleanNote && cleanNote.includes(debtArgs.contact)
+                            ? cleanNote
+                            : `${isBorrow ? `向${debtArgs.contact}借` : `借${debtArgs.contact}`}${cleanNote ? ` ${cleanNote}` : ''}`.trim();
+                    pushDegradedRecord(clause, {
+                        amount: debtArgs.amount,
+                        type: isBorrow ? 'income' : 'expense',
+                        description: fallbackNote,
+                        date: clauseDate,
+                    });
+                }
+                continue;
+            }
+
+            // (e) 轉帳 transfer（未開啟多帳戶模式時不產出 transfer，提示開啟多帳戶）
+            const transferArgs = parseTransferClause(clause, accounts, clauseDate);
+            if (transferArgs) {
+                if (allowedTools.includes('transfer')) {
+                    const v = validateCall('transfer', transferArgs, {
+                        pools: mergedPools,
+                        tools: allowedTools,
+                        strictTools: true,
+                    });
+                    calls.push({ name: 'transfer', args: transferArgs, ...v });
+                } else {
+                    notices.push(
+                        '目前尚未開啟多帳戶模式，無法建立帳戶間轉帳；如需使用請先至設定開啟多帳戶模式。'
+                    );
+                }
+                continue;
+            }
+
+            // (f) 週期交易 add_recurring（若停用則降級為單筆記帳並保留週期備註）
+            const recurArgs = parseRecurringClause(
+                clause,
+                categories,
+                accounts,
+                clauseDate,
+                (txt, cats, accs) => this.extractToolCall(this._ruleInference(txt, cats, accs, currentDate), txt, cats)
+            );
+            if (recurArgs) {
+                if (allowedTools.includes('add_recurring')) {
+                    const v = validateCall('add_recurring', recurArgs, {
+                        pools: mergedPools,
+                        tools: allowedTools,
+                        strictTools: true,
+                    });
+                    calls.push({ name: 'add_recurring', args: recurArgs, ...v });
+                } else {
+                    pushDegradedRecord(clause, {
+                        amount: recurArgs.amount,
+                        type: recurArgs.type,
+                        category: recurArgs.category,
+                        description: cleanRuleDescription(clause, { isIncome: recurArgs.type === 'income' }),
+                        date: clauseDate,
+                    });
+                }
+                continue;
+            }
+
+            // (g) 加入群組記帳 add_to_group（若群組未開啟，降級為一般 add_record 並將群組名寫入備註）
+            const groupAddMatch = parseAddToGroupClause(clause, activeGroups, createdGroupNames);
+            if (groupAddMatch) {
+                const targetText = groupAddMatch.cleanText || clause;
+                if (allowedTools.includes('add_to_group')) {
+                    if (extractAmountFromText(targetText) !== null) {
+                        try {
+                            const rec = this.extractToolCall(
+                                this._ruleInference(targetText, categories, accounts, currentDate),
+                                targetText,
+                                categories
+                            );
+                            const addGrpArgs = {
+                                group: groupAddMatch.group,
+                                amount: rec.amount,
+                                category: rec.category,
+                                account: rec.account,
+                                description: rec.description,
+                                type: rec.type,
+                                date: rec.date || clauseDate,
+                            };
+                            const v = validateCall('add_to_group', addGrpArgs, {
+                                pools: mergedPools,
+                                tools: allowedTools,
+                                strictTools: true,
+                            });
+                            calls.push({ name: 'add_to_group', args: addGrpArgs, ...v });
+                            continue;
+                        } catch (_) {
+                            /* fallback */
+                        }
+                    }
+                } else if (extractAmountFromText(targetText) !== null) {
+                    pushDegradedRecord(targetText, {
+                        notePrefix: groupAddMatch.group,
+                        date: clauseDate,
+                    });
+                    continue;
+                }
+            }
+
+            // (h) 標準單筆記帳 add_record（若有前一句未開啟的群組名，一併附在備註裡）
+            if (extractAmountFromText(clause) !== null && allowedTools.includes('add_record')) {
+                const cleanClause = pendingDisabledGroupName
+                    ? clause.replace(/(?:加入|加進去|加進|放進去|放進|歸入|記進去|裡面|群組)/g, ' ').trim()
+                    : clause;
+                if (
+                    pushDegradedRecord(cleanClause || clause, {
+                        notePrefix: pendingDisabledGroupName,
+                        date: clauseDate,
+                    })
+                ) {
+                    pendingDisabledGroupName = '';
+                }
+            }
+        }
+
+        if (calls.length === 0) {
+            if (notices.length > 0) {
+                return {
+                    replyText: notices.join('\n'),
+                    calls: [],
+                    mode: 'rules',
+                    format: 'text',
+                };
+            }
+            const hints = ['• 多筆記帳：「早餐蛋餅 55、午餐拉麵 280」'];
+            if (allowedTools.includes('add_debt')) {
+                hints.push('• 欠款／還款：「借小明 500」或「小明還我 300」');
+            }
+            if (allowedTools.includes('create_group')) {
+                hints.push('• 群組分帳：「建立東京旅遊群組，並加入拉麵 350」');
+            }
+            if (allowedTools.includes('query_stats')) {
+                hints.push('• 統計查詢：「這個月飲食花了多少」或「上個月前五大支出」');
+            }
+            return {
+                replyText: `我目前還沒抓到明確的金額或指令喔！你可以試著跟我說：\n${hints.join('\n')}`,
+                calls: [],
+                mode: 'rules',
+                format: 'text',
+            };
+        }
+
+        return {
+            replyText: notices.join('\n'),
+            calls,
+            mode: 'rules',
+            format: notices.length > 0 ? 'mixed' : 'json',
+        };
     }
 
     /**
@@ -1358,4 +1883,428 @@ export function fuzzyMatchCategory(predicted, categories) {
     if (bestDist <= 1) return bestCat;
 
     return null;
+}
+
+// ==================== Protocol v2.1 多筆／多工具／聊天解析純函數 ====================
+
+/**
+ * 將複合口語切分成 1..N 段子句（保護數字千分位逗號與品牌名稱如 7-11、85度C）
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function splitMultiUtterance(text) {
+    if (typeof text !== 'string' || !text.trim()) return [];
+    let s = normalizeFullWidthDigits(text).trim();
+
+    // 暫時保護千分位數字中的逗號（例如 1,200）
+    s = s.replace(/(\d),(\d{3})(?!\d)/g, '$1__COMMA__$2');
+
+    // 先以明確多句邊界切分：換行、分號、句號、以及中文承接詞（以 lookahead 保留「加入／記」等動詞）
+    const hardSplitRe =
+        /(?:\r?\n|[;；。]|(?:[，,、\s]*(?:然後|另外|還有|順便|再來|接著|以及|並同時|並且|並(?=(?:加入|加進|歸入|記|新增|建立|把)))))+/g;
+    const rawParts = s.split(hardSplitRe).map(p => p.trim()).filter(Boolean);
+
+    // 對每個片段再檢查是否以「、」或「，」或「,」串接多筆獨立消費/指令
+    const result = [];
+    for (const part of rawParts) {
+        const subParts = part.split(/[、，,]/).map(p => p.trim()).filter(Boolean);
+        if (subParts.length <= 1) {
+            result.push(part.replace(/__COMMA__/g, ','));
+            continue;
+        }
+        // 僅當多數子段都各自帶有金額或明確工具關鍵字時才拆開，避免拆斷「去全聯買牛奶、麵包 180」
+        const actionLikeCount = subParts.filter(
+            sp =>
+                extractAmountFromText(sp.replace(/__COMMA__/g, ',')) !== null ||
+                /(?:群組|統計|花了多少|花多少|總支出|總收入|前[五5]大|最高|轉帳|還款|還我|借給|借了|欠我)/.test(sp)
+        ).length;
+
+        if (actionLikeCount >= 2) {
+            for (const sp of subParts) {
+                result.push(sp.replace(/__COMMA__/g, ','));
+            }
+        } else {
+            result.push(part.replace(/__COMMA__/g, ','));
+        }
+    }
+
+    return result.filter(Boolean);
+}
+
+/**
+ * 判斷是否為純聊天／問候／功能詢問，若是則回傳直接對話回覆文字，否則回傳 null
+ * @param {string} text
+ * @returns {string|null}
+ */
+export function matchChatIntent(text) {
+    if (typeof text !== 'string') return null;
+    const t = text.trim();
+    if (!t) return null;
+
+    // 若包含金額或統計／群組／欠款／轉帳指令，交由工具解析
+    if (
+        extractAmountFromText(t) !== null ||
+        /(?:花了多少|花多少|總支出|總收入|結餘|統計|前[五5]大|最高支出|建立.*群組|新增.*群組|開.*群組|轉帳|還款)/.test(t)
+    ) {
+        return null;
+    }
+
+    if (/^(?:你好|哈囉|嗨|hello|hi|hey|早安|午安|晚安|安安)[!！?？。\s]*$/i.test(t)) {
+        return '嗨！我是輕鬆記帳 AI 助理 👋\n你可以一次跟我說多筆花費、記錄欠款或群組分帳，也能直接問統計（例如「這個月飲食花了多少」），或是點擊相機按鈕掃描收據！';
+    }
+
+    if (/(?:謝謝|感謝|謝了|thanks|thank you)/i.test(t) && t.length <= 20) {
+        return '不客氣！有需要記帳、查統計或掃收據隨時告訴我 😊';
+    }
+
+    if (/(?:你會做什麼|你能做什麼|你可以幹嘛|怎麼用|使用教學|支援什麼|功能介紹|幫助|help)/i.test(t)) {
+        return (
+            '我可以幫你做到以下幾件事：\n' +
+            '1. **一次記多筆帳**：例如「早餐蛋餅 55、午餐拉麵 280 刷信用卡」\n' +
+            '2. **欠款與還款**：例如「借小明 500」、「跟小美借 1000」、「小明還我 300」\n' +
+            '3. **群組建立與分帳**：例如「建立東京旅遊群組，並加入拉麵 350」\n' +
+            '4. **帳戶轉帳與週期交易**：例如「從銀行轉 5000 到現金」、「每月 5 號房租 12000」\n' +
+            '5. **統計查詢**：例如「這個月花了多少」、「上個月飲食支出」、「今年前五大支出」\n' +
+            '6. **掃描收據／電子發票**：點擊下方相機圖示即可辨識發票 QR 或收據明細！'
+        );
+    }
+
+    return null;
+}
+
+/**
+ * 判斷單一子句是否屬於非純 add_record 的特殊工具（用於混合模式決定是否交給 v4d 單工具 LLM）
+ * @private
+ */
+function isSpecialToolClause(clause, contactNames = [], groupNames = []) {
+    if (!clause) return false;
+    if (
+        /(?:花了多少|花多少|總支出|總收入|結餘|統計|前[五5]大|最高支出|花最多)/.test(clause) ||
+        /(?:建立|新增|開一個?|創建).{1,20}群組|群組/.test(clause) ||
+        /(?:借給|借了|代墊|墊付|欠我|跟.+借|向.+借|我欠|還我|還給|還款|償還)/.test(clause) ||
+        /(?:轉帳|轉到|轉給|轉入|劃轉)/.test(clause) ||
+        /(?:每月|每週|每周|固定每)/.test(clause)
+    ) {
+        return true;
+    }
+    if (groupNames.some(g => g && clause.includes(g))) return true;
+    if (contactNames.some(c => c && clause.includes(c)) && /(?:借|還|欠|墊)/.test(clause)) {
+        return true;
+    }
+    return false;
+}
+
+function resolveRelativeDateStr(text, currentDate = new Date()) {
+    const d = new Date(currentDate.getTime());
+    const explicit = text.match(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/);
+    if (explicit) {
+        return `${explicit[1]}-${String(explicit[2]).padStart(2, '0')}-${String(explicit[3]).padStart(2, '0')}`;
+    }
+    if (text.includes('大前天')) d.setDate(d.getDate() - 3);
+    else if (text.includes('前天')) d.setDate(d.getDate() - 2);
+    else if (text.includes('昨天')) d.setDate(d.getDate() - 1);
+    else if (text.includes('明天')) d.setDate(d.getDate() + 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function parseStatsClause(clause, categories = [], accounts = []) {
+    const isStats =
+        /(?:花了多少|花多少|支出多少|消費多少|收入多少|賺了多少|總支出|總收入|總花費|收支|結餘|統計|前[五53三]大|最高支出|花最多|排行|哪裡花最多)/.test(
+            clause
+        );
+    if (!isStats) return null;
+
+    let period = 'this_month';
+    if (/(?:上個?週|上星期|上禮拜|上周)/.test(clause)) period = 'last_week';
+    else if (/(?:這個?週|本週|本周|這星期|這禮拜)/.test(clause)) period = 'this_week';
+    else if (/(?:上個?月|上月)/.test(clause)) period = 'last_month';
+    else if (/(?:去年)/.test(clause)) period = 'last_year';
+    else if (/(?:今年|本年)/.test(clause)) period = 'this_year';
+    else if (/(?:這個?月|本月)/.test(clause)) period = 'this_month';
+
+    const catObjs = categories
+        .map(c => (typeof c === 'string' ? { name: c.trim() } : c && c.name ? { ...c, name: c.name.trim() } : null))
+        .filter(Boolean);
+    const accObjs = accounts
+        .map(a => (typeof a === 'string' ? { name: a.trim() } : a && a.name ? { ...a, name: a.name.trim() } : null))
+        .filter(Boolean);
+
+    const matchedAcc = accObjs
+        .sort((a, b) => b.name.length - a.name.length)
+        .find(a => clause.toLowerCase().includes(a.name.toLowerCase()));
+
+    const args = { metric: 'total', period };
+    if (matchedAcc) args.account = matchedAcc.name;
+
+    if (/(?:前[五53三]大|最高支出|花最多|排行|最大筆)/.test(clause)) {
+        args.metric = 'top_expenses';
+        return args;
+    }
+
+    const literalCat = findLiteralCategoryName(clause, catObjs);
+    if (literalCat) {
+        args.metric = 'by_category';
+        args.value = literalCat;
+        return args;
+    }
+
+    // 常見口語問法如「吃飯花多少」「交通花了多少」
+    const topicMatch = clause.match(/(?:吃飯|餐飲|飲食|飲料|交通|娛樂|醫療|日常|購物|房租|薪水)/);
+    if (topicMatch) {
+        const fuzzyCat = fuzzyMatchCategory(topicMatch[0], catObjs);
+        if (fuzzyCat) {
+            args.metric = 'by_category';
+            args.value = fuzzyCat.name;
+            return args;
+        }
+    }
+
+    return args;
+}
+
+function parseCreateGroupClause(clause) {
+    // 支援：「建立東京旅遊群組」「新增群組 室友分帳」「開一個「宜蘭出遊」群組」「建群組：日本行」
+    const patterns = [
+        /(?:建立|新增|創建|開一個?|開個?)\s*[「『"'【]?([^「」『』"'【】\s，,、。；;]+?)[」』"'】]?\s*(?:分帳|專案)?群組(.*)$/,
+        /(?:建立|新增|創建|開)\s*(?:分帳|專案)?群組\s*[:：]?\s*[「『"'【]?([^「」『』"'【】\s，,、。；;]+?)[」』"'】]?(.*)$/,
+    ];
+    for (const re of patterns) {
+        const m = clause.match(re);
+        if (m && m[1]) {
+            const name = m[1].replace(/^(?:一個|個|名為|叫)/, '').trim();
+            if (name) {
+                return { name, remainder: (m[2] || '').trim() };
+            }
+        }
+    }
+    return null;
+}
+
+function parseAddToGroupClause(clause, existingGroups = [], createdGroups = []) {
+    // 1. 明確提及既有或同批次群組名稱
+    const sorted = [...existingGroups].filter(Boolean).sort((a, b) => b.length - a.length);
+    for (const g of sorted) {
+        if (clause.includes(g)) {
+            const cleanText = clause
+                .replace(new RegExp(`(?:加入|歸入|記到|加進|放進|算在|在)?\\s*[「『"]?${escapeRegexChars(g)}[」』"]?\\s*(?:群組)?(?:裡|內|中)?`, 'g'), ' ')
+                .trim();
+            return { group: g, cleanText };
+        }
+    }
+    // 2. 承接同批次剛建立的群組（「加入拉麵 350」「加進去 350」「記一筆拉麵 350 加進去」）
+    if (createdGroups.length > 0 && /(?:加入|加進|放進|歸入|記進去|裡面)/.test(clause)) {
+        const targetGroup = createdGroups[createdGroups.length - 1];
+        const cleanText = clause
+            .replace(/(?:加入|加進去|加進|放進去|放進|歸入|記進去|裡面|群組)/g, ' ')
+            .trim();
+        return { group: targetGroup, cleanText };
+    }
+    // 3. 明確寫出「加入 XXX 群組 金額」的新群組
+    const explicit = clause.match(/(?:加入|歸入|加進|放進|算在)\s*[「『"]?([^「」『』"\s，,、]+?)[」』"]?\s*群組(.*)$/);
+    if (explicit && explicit[1]) {
+        return {
+            group: explicit[1].trim(),
+            cleanText: clause.replace(explicit[0], explicit[2] || '').trim() || explicit[2].trim(),
+        };
+    }
+    return null;
+}
+
+function cleanContactName(raw) {
+    return String(raw || '')
+        .replace(/^(?:給|了|向|跟|幫|替|位|個)/, '')
+        .replace(/(?:那邊|那裡|那|的|錢|元|塊)$/, '')
+        .trim();
+}
+
+function parseSettleDebtClause(clause, knownContacts = [], dateStr) {
+    const amount = extractAmountFromText(clause);
+    if (amount === null) return null;
+
+    // 情境 A：「小明還我 300」「小明還了 300」「收到小明還款 300」
+    // 情境 B：「還小明 300」「還給小明 300」「償還小明 300」
+    let contact = null;
+    const patterns = [
+        /(?:收到)?\s*([^\s，,、。；;]{1,12}?)\s*(?:還我|還了我|還款|歸還)/,
+        /(?:還給|償還|還了|還)\s*([^\s，,、。；;0-9０-９]{1,12})/,
+    ];
+    for (const re of patterns) {
+        const m = clause.match(re);
+        if (m && m[1]) {
+            const candidate = cleanContactName(m[1]);
+            if (candidate && !/^(?:今天|昨天|前天|剛剛|錢|款|債|欠款|信用卡|卡費)$/.test(candidate)) {
+                contact = candidate;
+                break;
+            }
+        }
+    }
+    if (!contact && /(?:還款|還我|還給|償還)/.test(clause)) {
+        contact = knownContacts.find(c => clause.includes(c)) || null;
+    }
+    if (!contact) return null;
+
+    return {
+        contact,
+        amount,
+        description: clause,
+        date: dateStr,
+    };
+}
+
+function parseAddDebtClause(clause, knownContacts = [], dateStr) {
+    const amount = extractAmountFromText(clause);
+    if (amount === null) return null;
+
+    // 借入（我欠對方 -> borrow）
+    const borrowPatterns = [
+        /(?:跟|向)\s*([^\s，,、。；;0-9０-９]{1,12}?)\s*借(?:了)?/,
+        /我欠\s*([^\s，,、。；;0-9０-９]{1,12})/,
+    ];
+    for (const re of borrowPatterns) {
+        const m = clause.match(re);
+        if (m && m[1]) {
+            const contact = cleanContactName(m[1]);
+            if (contact) {
+                return {
+                    contact,
+                    amount,
+                    direction: 'borrow',
+                    description: clause,
+                    date: dateStr,
+                };
+            }
+        }
+    }
+
+    // 借出（對方欠我 -> lend）
+    const lendPatterns = [
+        /(?:借給|借了|借|代墊給?|幫.+墊付?|墊付給?)\s*([^\s，,、。；;0-9０-９]{1,12})/,
+        /([^\s，,、。；;]{1,12}?)\s*欠我/,
+    ];
+    for (const re of lendPatterns) {
+        const m = clause.match(re);
+        if (m && m[1]) {
+            const contact = cleanContactName(m[1]);
+            if (contact && !/^(?:錢|款|今天|昨天|前天|我)$/.test(contact)) {
+                return {
+                    contact,
+                    amount,
+                    direction: 'lend',
+                    description: clause,
+                    date: dateStr,
+                };
+            }
+        }
+    }
+
+    if (/(?:借給|借了|代墊|墊付|欠我)/.test(clause)) {
+        const matched = knownContacts.find(c => clause.includes(c));
+        if (matched) {
+            return {
+                contact: matched,
+                amount,
+                direction: 'lend',
+                description: clause,
+                date: dateStr,
+            };
+        }
+    }
+    return null;
+}
+
+function parseTransferClause(clause, accounts = [], dateStr) {
+    if (!/(?:轉帳|轉出|轉入|轉到|轉給|轉\s*[0-9０-９])/.test(clause)) return null;
+    const amount = extractAmountFromText(clause);
+    if (amount === null) return null;
+
+    const accObjs = accounts
+        .map(a => (typeof a === 'string' ? { name: a.trim() } : a && a.name ? { ...a, name: a.name.trim() } : null))
+        .filter(Boolean);
+
+    // 優先解析「從 A 轉 (金額) 到/給 B」或「A 轉帳 (金額) 到 B」
+    let fromRaw = null;
+    let toRaw = null;
+    const m1 = clause.match(
+        /(?:從|由)?\s*([^\s，,、。；;0-9０-９]+?)\s*(?:轉帳|轉出|轉)\s*(?:[^到給至]*?)\s*(?:到|給|至|轉入)\s*([^\s，,、。；;0-9０-９]+)/
+    );
+    if (m1) {
+        fromRaw = m1[1].trim();
+        toRaw = m1[2].trim();
+    }
+
+    if (!fromRaw || !toRaw) {
+        // 透過帳戶名稱在句中出現的先後順序定位
+        const hits = [];
+        for (const a of accObjs) {
+            const idx = clause.toLowerCase().indexOf(a.name.toLowerCase());
+            if (idx >= 0) hits.push({ name: a.name, idx, len: a.name.length });
+        }
+        hits.sort((a, b) => a.idx - b.idx || b.len - a.len);
+        const uniqueHits = [];
+        for (const h of hits) {
+            if (!uniqueHits.some(u => u.name === h.name)) uniqueHits.push(h);
+        }
+        if (uniqueHits.length >= 2) {
+            fromRaw = uniqueHits[0].name;
+            toRaw = uniqueHits[1].name;
+        }
+    }
+
+    if (!fromRaw || !toRaw) return null;
+    const matchedFrom = fuzzyMatchAccount(fromRaw, accObjs)?.name || fromRaw;
+    const matchedTo = fuzzyMatchAccount(toRaw, accObjs)?.name || toRaw;
+    if (matchedFrom === matchedTo) return null;
+
+    return {
+        from_account: matchedFrom,
+        to_account: matchedTo,
+        amount,
+        description: '帳戶轉帳',
+        date: dateStr,
+    };
+}
+
+function parseRecurringClause(clause, categories, accounts, dateStr, extractSingleRecord) {
+    const monthlyMatch = clause.match(/每月\s*(?:第)?\s*(\d{1,2})\s*(?:號|日)/);
+    const weeklyMatch = clause.match(/每(?:週|周|星期|禮拜)\s*([一二三四五六日天1-7])/);
+    if (!monthlyMatch && !weeklyMatch) return null;
+
+    const amount = extractAmountFromText(clause);
+    if (amount === null) return null;
+
+    const weekdayMap = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+    const schedule = monthlyMatch ? 'monthly' : 'weekly';
+    const rawVal = monthlyMatch
+        ? Number(monthlyMatch[1])
+        : weekdayMap[weeklyMatch[1]] || Number(weeklyMatch[1]) || 1;
+    const scheduleValue =
+        schedule === 'monthly'
+            ? Math.max(1, Math.min(28, rawVal))
+            : Math.max(1, Math.min(7, rawVal));
+
+    const strippedClause = clause
+        .replace(/每月\s*(?:第)?\s*\d{1,2}\s*(?:號|日)/g, '')
+        .replace(/每(?:週|周|星期|禮拜)\s*[一二三四五六日天1-7]/g, '')
+        .trim();
+
+    let rec = { amount, category: '其他', account: '現金', description: strippedClause || '週期交易', type: 'expense' };
+    try {
+        rec = extractSingleRecord(strippedClause || clause, categories, accounts);
+    } catch (_) {
+        /* fallback */
+    }
+
+    return {
+        amount: rec.amount || amount,
+        category: rec.category || '其他',
+        account: rec.account || '現金',
+        schedule,
+        schedule_value: scheduleValue,
+        type: rec.type === 'income' ? 'income' : 'expense',
+        description: rec.description || '週期交易',
+        date: dateStr,
+    };
 }

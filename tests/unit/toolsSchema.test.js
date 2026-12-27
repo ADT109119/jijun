@@ -395,14 +395,22 @@ describe('toolsSchema - 小工具', () => {
 })
 
 describe('toolsSchema - schema 一致性', () => {
-    it('6 個 tool 皆定義且 phase/kind 欄位齊全', () => {
+    it('9 個 tool（Protocol v2.1）皆定義且 phase/kind 欄位齊全', () => {
         const names = TOOLS_SCHEMA.tools.map(t => t.name)
         expect(names).toEqual([
-            'add_record', 'transfer', 'add_debt', 'settle_debt', 'add_recurring', 'query_stats'
+            'add_record',
+            'transfer',
+            'add_debt',
+            'settle_debt',
+            'add_recurring',
+            'query_stats',
+            'create_group',
+            'add_to_group',
+            'chat_reply',
         ])
         for (const t of TOOLS_SCHEMA.tools) {
             expect(t.description).toBeTruthy()
-            expect(['action', 'query']).toContain(t.kind)
+            expect(['action', 'query', 'reply']).toContain(t.kind)
             expect(t.parameters.required.length).toBeGreaterThan(0)
             for (const key of t.parameters.required) {
                 expect(t.parameters.properties).toHaveProperty(key)

@@ -14,6 +14,7 @@ import {
 } from '../utils.js'
 import { VirtualKeyboardDetector } from '../virtualKeyboardDetector.js'
 import { fuzzyMatchAccount, fuzzyMatchCategory } from '../aiService.js'
+import { openAIAssistantModal } from '../aiAssistantModal.js'
 
 export class AddPage {
     constructor(app) {
@@ -3127,7 +3128,7 @@ export class AddPage {
         updateSelectedCategoryUI,
         renderCategories,
         updateAccountSelectorUI,
-        advancedModeEnabled,
+        advancedModeEnabled: _advancedModeEnabled,
         getAmountDisplay,
         getNoteInput,
         getDateInput,
@@ -3138,388 +3139,99 @@ export class AddPage {
         setCurrentAmount,
         setCurrentDate
     }) {
-        const aiService = this.aiService || this.app.aiService
-        const modal = document.createElement('div')
-        modal.id = 'gemini-voice-modal'
-        modal.setAttribute('data-route-modal', 'true')
-        modal.className = 'fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 animate-fade-in'
+        const applySingleRecordToForm = async parsed => {
+            if (!parsed) return
+            const categoryManager = this.app.categoryManager
+            const latestAccounts = await this.app.dataService.getAccounts?.()
+            const accountList =
+                Array.isArray(latestAccounts) && latestAccounts.length > 0
+                    ? latestAccounts
+                    : accounts || []
 
-        modal.innerHTML = `
-            <div class="gemini-rainbow-glow-container max-w-md w-full shadow-2xl">
-                <div class="gemini-rainbow-modal-body p-6 border border-white/60 dark:border-slate-700/60 rounded-3xl text-wabi-text-primary space-y-4">
-                    <div class="flex items-center justify-between border-b border-wabi-border/60 pb-3">
-                        <div class="flex items-center gap-3">
-                            <div id="gemini-mic-pulse" class="w-10 h-10 rounded-full bg-red-500 text-white flex items-center justify-center animate-pulse text-lg shadow-md shrink-0">
-                                <i class="fa-solid fa-microphone"></i>
-                            </div>
-                            <div>
-                                <h3 class="text-base font-bold text-wabi-text-primary">AI 語音轉錄記帳</h3>
-                                <p id="gemini-status-hint" class="text-xs text-wabi-text-secondary">正在聆聽您的口述內容...</p>
-                            </div>
-                        </div>
-                        <button id="close-gemini-modal" class="text-wabi-text-secondary hover:text-wabi-text-primary p-1 text-lg">
-                            <i class="fa-solid fa-xmark"></i>
-                        </button>
-                    </div>
-
-                    <div id="ai-modal-update-banner" class="${aiService && aiService.hasModelUpdate() ? '' : 'hidden'} p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-xs text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2">
-                        <span class="flex items-center gap-1.5"><i class="fa-solid fa-cloud-arrow-down text-amber-500 shrink-0"></i><span>發現新版本 AI 模型，可前往設定更新</span></span>
-                        <button id="go-to-ai-settings-btn" class="px-2.5 py-1 text-[11px] font-bold bg-amber-500 text-white rounded-lg shrink-0 hover:bg-amber-600 transition-colors cursor-pointer">前往更新</button>
-                    </div>
-
-                    <div class="p-3 rounded-2xl bg-wabi-bg/70 border border-wabi-border/60 text-sm font-medium leading-relaxed">
-                        <textarea id="gemini-live-transcript" rows="3" placeholder="請開始說話，或在此手動輸入/修改記帳描述..." class="w-full bg-transparent resize-none outline-none text-wabi-text-primary placeholder:text-wabi-text-secondary/70 text-sm font-medium leading-relaxed"></textarea>
-                    </div>
-
-                    <!-- AI 實時淡入生成輸出視窗 (低調簡約灰色風) -->
-                    <div id="gemini-ai-stream-box" class="hidden p-2.5 rounded-xl bg-wabi-bg/60 border border-wabi-border/40 text-xs font-mono space-y-1 overflow-hidden transition-all duration-300">
-                        <div class="flex items-center justify-between text-[11px] text-wabi-text-secondary/60 pb-0.5">
-                            <span class="flex items-center gap-1.5"><i class="fa-solid fa-wand-magic-sparkles text-amber-500/70 text-[10px] animate-pulse"></i> AI 思考生成中...</span>
-                        </div>
-                        <div id="gemini-ai-stream-text" class="max-h-20 overflow-y-auto leading-relaxed text-[11px] text-wabi-text-secondary/70 dark:text-slate-400 font-mono tracking-wide"></div>
-                    </div>
-
-                    <div class="flex items-center gap-3 pt-1">
-                        <button id="gemini-toggle-mic-btn" class="size-12 rounded-2xl bg-red-500 text-white flex items-center justify-center text-lg hover:opacity-90 transition-opacity shrink-0" title="停止/重新錄音">
-                            <i class="fa-solid fa-stop"></i>
-                        </button>
-                        <button id="gemini-parse-btn" class="flex-1 h-12 bg-wabi-primary text-wabi-surface rounded-2xl font-bold hover:opacity-90 transition-opacity flex items-center justify-center gap-2 text-sm shadow-md">
-                            <i class="fa-solid fa-wand-magic-sparkles"></i>
-                            <span id="gemini-parse-btn-text">AI 語意分析</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `
-        document.body.appendChild(modal)
-
-        const closeBtn = modal.querySelector('#close-gemini-modal')
-        const transcriptInput = modal.querySelector('#gemini-live-transcript')
-        const statusHint = modal.querySelector('#gemini-status-hint')
-        const micPulse = modal.querySelector('#gemini-mic-pulse')
-        const toggleMicBtn = modal.querySelector('#gemini-toggle-mic-btn')
-        const parseBtn = modal.querySelector('#gemini-parse-btn')
-        const parseBtnText = modal.querySelector('#gemini-parse-btn-text')
-
-        let recognition = null
-        let isRecording = false
-        let baseText = ''
-
-        // 智慧融合兩段文字，自動消除 str1 尾部與 str2 首部的重疊/重複內容
-        const mergeOverlappingText = (str1, str2) => {
-            if (!str1) return str2 || ''
-            if (!str2) return str1 || ''
-
-            const s1 = str1.trim()
-            const s2 = str2.trim()
-            if (!s1) return s2
-            if (!s2) return s1
-
-            // 1. 若 s2 完全以 s1 開頭 -> 直接返回 s2
-            if (s2.startsWith(s1)) return s2
-
-            // 2. 若 s1 完全包含 s2 結尾 -> 直接返回 s1
-            if (s1.endsWith(s2)) return s1
-
-            // 3. 尋找 s1 尾部與 s2 首部的最大重疊子字串
-            const maxOverlap = Math.min(s1.length, s2.length)
-            for (let len = maxOverlap; len > 0; len--) {
-                const tail = s1.slice(-len)
-                const head = s2.slice(0, len)
-                if (tail === head) {
-                    return s1 + s2.slice(len)
-                }
+            const recognizedType = parsed.type === 'income' ? 'income' : 'expense'
+            if (recognizedType !== currentType) {
+                currentType = recognizedType
+                setCurrentType(recognizedType)
+                updateTypeUI()
             }
 
-            // 4. 無重疊時的自然拼接：若皆為中文則直接相連，否則加空格
-            const isS1Chinese = /[\u4e00-\u9fa5]$/.test(s1)
-            const isS2Chinese = /^[\u4e00-\u9fa5]/.test(s2)
-            const separator = (isS1Chinese && isS2Chinese) ? '' : ' '
-            return `${s1}${separator}${s2}`
-        }
-
-        // 手動輸入即時同步至 baseText，避免語音辨識蓋過手動塗改
-        transcriptInput.addEventListener('input', () => {
-            baseText = transcriptInput.value.trim()
-        })
-
-        const stopRecognition = () => {
-            if (recognition) {
-                try {
-                    recognition.stop()
-                } catch (_) {
-                    /* ignore */
-                }
-                isRecording = false
-            }
-            if (this._activeVoiceStop === stopRecognition) {
-                this._activeVoiceStop = null
-            }
-        }
-        this._activeVoiceStop = stopRecognition
-        modal._routeCleanup = stopRecognition
-
-        const closeModal = () => {
-            stopRecognition()
-            modal.remove()
-        }
-
-        closeBtn.addEventListener('click', closeModal)
-        modal.addEventListener('click', e => {
-            if (e.target === modal) closeModal()
-        })
-
-        const goToSettingsBtn = modal.querySelector('#go-to-ai-settings-btn')
-        const updateBanner = modal.querySelector('#ai-modal-update-banner')
-        if (goToSettingsBtn) {
-            goToSettingsBtn.addEventListener('click', () => {
-                closeModal()
-                window.location.hash = '#settings'
-            })
-        }
-
-        if (aiService && typeof aiService.checkForModelUpdate === 'function') {
-            aiService.checkForModelUpdate().then(res => {
-                if (res && res.hasUpdate && updateBanner) {
-                    updateBanner.classList.remove('hidden')
-                }
-            }).catch(() => {})
-        }
-
-        if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
-            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
-            recognition = new SpeechRec()
-            recognition.continuous = true
-            recognition.interimResults = true
-            recognition.lang = 'zh-TW'
-
-            recognition.onstart = () => {
-                isRecording = true
-                baseText = transcriptInput.value.trim()
-                micPulse.className = 'w-10 h-10 rounded-full bg-red-500 text-white flex items-center justify-center animate-pulse text-lg shadow-md shrink-0'
-                toggleMicBtn.className = 'size-12 rounded-2xl bg-red-500 text-white flex items-center justify-center text-lg hover:opacity-90 transition-opacity shrink-0'
-                toggleMicBtn.innerHTML = '<i class="fa-solid fa-stop"></i>'
-                statusHint.textContent = '正在聆聽您的口述內容（可直接點擊下方輸入框手動修改）...'
-            }
-
-            recognition.onend = () => {
-                isRecording = false
-                baseText = transcriptInput.value.trim()
-                micPulse.className = 'w-10 h-10 rounded-full bg-wabi-primary text-wabi-surface flex items-center justify-center text-lg shadow-md shrink-0'
-                toggleMicBtn.className = 'size-12 rounded-2xl bg-wabi-primary/10 text-wabi-primary flex items-center justify-center text-lg hover:bg-wabi-primary/20 transition-colors shrink-0'
-                toggleMicBtn.innerHTML = '<i class="fa-solid fa-microphone"></i>'
-                if (transcriptInput.value.trim()) {
-                    statusHint.textContent = '可手動編輯文字，點擊「AI 語意分析」開始自動填單'
-                } else {
-                    statusHint.textContent = '可直接在此手動輸入，或點擊麥克風開始錄音'
-                }
-            }
-
-            recognition.onresult = event => {
-                let speechText = ''
-
-                // 遍歷當前辨識到的所有結果片段並進行重疊融合
-                for (let i = 0; i < event.results.length; i++) {
-                    const transcript = event.results[i][0]?.transcript || ''
-                    if (!transcript) continue
-                    speechText = mergeOverlappingText(speechText, transcript)
-                }
-
-                // 過濾連續出現的重複短語 (如 "便當便當" -> "便當")
-                speechText = speechText.replace(/(.{2,15}?)(?:\s*|,|，|\+)\1+/g, '$1')
-
-                // 智慧融合初始/手動基準文字與語音辨識文字
-                const fullDisplay = mergeOverlappingText(baseText, speechText)
-
-                if (fullDisplay) {
-                    transcriptInput.value = fullDisplay
-                    transcriptInput.scrollTop = transcriptInput.scrollHeight
-                }
-            }
-
-            recognition.onerror = event => {
-                isRecording = false
-                micPulse.className = 'w-10 h-10 rounded-full bg-wabi-primary text-wabi-surface flex items-center justify-center text-lg shadow-md shrink-0'
-                toggleMicBtn.className = 'size-12 rounded-2xl bg-wabi-primary/10 text-wabi-primary flex items-center justify-center text-lg hover:bg-wabi-primary/20 transition-colors shrink-0'
-                toggleMicBtn.innerHTML = '<i class="fa-solid fa-microphone"></i>'
-
-                if (event.error === 'network') {
-                    statusHint.textContent = '無法連線至語音辨識伺服器（請確認網路連線），您仍可在此手動輸入文字'
-                } else if (event.error === 'not-allowed') {
-                    statusHint.textContent = '未取得麥克風存取權限，請授權後重試，或直接在此手動輸入'
-                } else if (event.error === 'no-speech') {
-                    statusHint.textContent = '未偵測到聲音，可點擊麥克風重試，或直接在此手動輸入'
-                } else {
-                    statusHint.textContent = `語音服務暫時無法使用 (${event.error})，您可直接在此手動輸入文字`
-                }
-            }
-
-            try { recognition.start() } catch (e) { /* ignore */ }
-        } else {
-            statusHint.textContent = '您的瀏覽器不支援 Web Speech 語音輸入，請直接手動輸入'
-        }
-
-        toggleMicBtn.addEventListener('click', () => {
-            if (!recognition) return
-            if (isRecording) {
-                recognition.stop()
-            } else {
-                recognition.start()
-            }
-        })
-
-        parseBtn.addEventListener('click', async () => {
-            const text = transcriptInput.value.trim()
-            if (!text) {
-                showToast('請先口述或手動輸入記帳描述內容！', 'warning')
-                return
-            }
-
-            if (recognition && isRecording) {
-                try { recognition.stop() } catch (e) { /* ignore */ }
-            }
-
-            const streamBox = modal.querySelector('#gemini-ai-stream-box')
-            const streamText = modal.querySelector('#gemini-ai-stream-text')
-            if (streamBox && streamText) {
-                streamBox.classList.remove('hidden')
-                streamText.innerHTML = ''
-            }
-
-            parseBtn.disabled = true
-            parseBtnText.textContent = 'AI 解析中...'
-            statusHint.textContent = 'AI 正在分析金額、分類、帳戶與日期...'
-
-            const onTokenCallback = (piece) => {
-                if (streamText) {
-                    const span = document.createElement('span')
-                    span.className = 'animate-token-appear inline'
-                    span.textContent = piece
-                    streamText.appendChild(span)
-                    streamText.scrollTop = streamText.scrollHeight
-                }
-            }
-
-            try {
-                const categoryManager = this.app.categoryManager
-                // 每次點擊分析時動態取得當前帳本最新且完整的真實帳戶列表（防止背景狀態過期）
-                const currentAccounts = await this.app.dataService.getAccounts()
-                if (currentAccounts && currentAccounts.length > 0) {
-                    accounts = currentAccounts
-                }
-                const accountNames = accounts.map(a => a.name)
-
-                // 收集全部分類並透過 Set 去除重複項目（如「其他」）
-                const allCatNames = Array.from(new Set([
-                    ...categoryManager.getAllCategories('expense'),
-                    ...categoryManager.getAllCategories('income')
-                ].map(c => c.name)))
-
-                // 首次推論：提供全部分類供模型參考 (含流式輸出)
-                let parsed = await aiService.parseRecord(text, allCatNames, accountNames, new Date(), onTokenCallback)
-
-                // 防呆機制：驗證收支類型與分類相符度
-                const recognizedType = parsed.type === 'income' ? 'income' : 'expense'
-                const targetCatNames = Array.from(new Set(categoryManager.getAllCategories(recognizedType).map(c => c.name)))
-                const oppositeType = recognizedType === 'income' ? 'expense' : 'income'
-                const oppositeCatNames = Array.from(new Set(categoryManager.getAllCategories(oppositeType).map(c => c.name)))
-
-                // 若生成的類別在目標收支類型中不存在，且明確屬於相反收支類型（排除兩邊皆有的分類如「其他」）或兩邊皆不存在：
-                const isOnlyInOpposite = oppositeCatNames.includes(parsed.category) && !targetCatNames.includes(parsed.category)
-                const isNotFoundAnywhere = !targetCatNames.includes(parsed.category) && !oppositeCatNames.includes(parsed.category)
-
-                if (parsed.category && (isOnlyInOpposite || isNotFoundAnywhere)) {
-                    console.warn(`[AI 防呆驗證] 分類 "${parsed.category}" 未能在 ${recognizedType} 分類中匹配，移除無關收支類型的分類重新執行 AI 解析...`)
-                    if (streamText) streamText.textContent = ''
-                    // 移除無關收支類型的分類，只把目標收支類型的分類放進 System Prompt 重跑一次
-                    parsed = await aiService.parseRecord(text, targetCatNames, accountNames, new Date(), onTokenCallback)
-                }
-
-                // 1. 套用收支類型 (Income/Expense)
-                if (parsed.type && parsed.type !== currentType) {
-                    setCurrentType(parsed.type)
-                    updateTypeUI()
-                }
-
-                // 2. 套用金額
-                if (parsed.amount) {
-                    setCurrentAmount(parsed.amount.toString())
-                    const amountDisplay = getAmountDisplay()
-                    if (amountDisplay) {
-                        const formatted = formatCurrency(parsed.amount.toString())
-                        amountDisplay.textContent = formatted
-                        const len = String(formatted || '').length
-                        amountDisplay.classList.remove('text-4xl', 'sm:text-5xl', 'text-3xl', 'sm:text-4xl', 'text-2xl', 'sm:text-3xl')
-                        if (len >= 9) {
-                            amountDisplay.classList.add('text-2xl', 'sm:text-3xl')
-                        } else if (len >= 8) {
-                            amountDisplay.classList.add('text-3xl', 'sm:text-4xl')
-                        } else {
-                            amountDisplay.classList.add('text-4xl', 'sm:text-5xl')
-                        }
-                    }
-                }
-
-                // 3. 套用描述與備註
-                if (parsed.description) {
-                    const noteInput = getNoteInput()
-                    if (noteInput) noteInput.value = parsed.description
-                }
-
-                // 4. 套用日期
-                if (parsed.date) {
-                    const dateInput = getDateInput()
-                    const dateDisplay = getDateDisplay()
-                    if (dateInput) {
-                        dateInput.value = parsed.date
-                        dateInput.dispatchEvent(new Event('change'))
+            if (parsed.amount) {
+                setCurrentAmount(parsed.amount.toString())
+                const amountDisplay = getAmountDisplay()
+                if (amountDisplay) {
+                    const formatted = formatCurrency(parsed.amount.toString())
+                    amountDisplay.textContent = formatted
+                    const len = String(formatted || '').length
+                    amountDisplay.classList.remove(
+                        'text-4xl',
+                        'sm:text-5xl',
+                        'text-3xl',
+                        'sm:text-4xl',
+                        'text-2xl',
+                        'sm:text-3xl'
+                    )
+                    if (len >= 9) {
+                        amountDisplay.classList.add('text-2xl', 'sm:text-3xl')
+                    } else if (len >= 8) {
+                        amountDisplay.classList.add('text-3xl', 'sm:text-4xl')
                     } else {
-                        if (setCurrentDate) setCurrentDate(parsed.date)
-                        if (dateDisplay) {
-                            dateDisplay.textContent = formatDate(
-                                parsed.date,
-                                'short'
-                            )
-                        }
+                        amountDisplay.classList.add('text-4xl', 'sm:text-5xl')
                     }
                 }
-
-                // 5. 分類匹配：透過智慧模糊與生活同義詞匹配選定目標分類（使用辨識後的收支類型，避免收入誤查支出分類）
-                if (parsed.category) {
-                    const targetTypeCats = categoryManager.getAllCategories(recognizedType)
-                    const matchedCat = fuzzyMatchCategory(parsed.category, targetTypeCats)
-                    if (matchedCat) {
-                        setSelectedCategory(matchedCat.id)
-                        updateSelectedCategoryUI(matchedCat)
-                        renderCategories()
-                    } else {
-                        console.warn(`[AI 防呆驗證] 分類 "${parsed.category}" 無法與現有分類匹配，保留預設分類`)
-                    }
-                }
-
-                // 6. 帳戶匹配：透過智慧模糊與別名匹配選定已存在的帳戶 (支援大小寫/空白忽略、子字串包含、信用卡/銀行別名)
-                if (parsed.account && accounts.length > 0) {
-                    const matchedAcc = fuzzyMatchAccount(parsed.account, accounts)
-                    if (matchedAcc) {
-                        setSelectedAccount(matchedAcc.id)
-                        updateAccountSelectorUI()
-                    } else {
-                        console.warn(`[AI 防呆驗證] AI 解析之帳戶 "${parsed.account}" 無法在現有帳戶清單中匹配，保留預設帳戶`)
-                    }
-                }
-
-                if (aiService.lastMode === 'rules') {
-                    showToast('AI 已用離線規則模式解析（模型未就緒），分類/日期可能不準', 'warning')
-                } else {
-                    showToast('AI 記帳解析成功！已自動填妥欄位。', 'success')
-                }
-                closeModal()
-            } catch (err) {
-                console.error('AI 解析失敗:', err)
-                showToast('AI 解析發生錯誤: ' + err.message, 'error')
-                parseBtn.disabled = false
-                parseBtnText.textContent = 'AI 語意分析'
             }
+
+            if (parsed.description) {
+                const noteInput = getNoteInput()
+                if (noteInput) noteInput.value = parsed.description
+            }
+
+            if (parsed.date) {
+                const dateInput = getDateInput()
+                const dateDisplay = getDateDisplay()
+                if (dateInput) {
+                    dateInput.value = parsed.date
+                    dateInput.dispatchEvent(new Event('change'))
+                } else {
+                    if (setCurrentDate) setCurrentDate(parsed.date)
+                    if (dateDisplay) {
+                        dateDisplay.textContent = formatDate(parsed.date, 'short')
+                    }
+                }
+            }
+
+            if (parsed.category && categoryManager) {
+                const targetTypeCats = categoryManager.getAllCategories(recognizedType)
+                const matchedCat = fuzzyMatchCategory(parsed.category, targetTypeCats)
+                if (matchedCat) {
+                    setSelectedCategory(matchedCat.id)
+                    updateSelectedCategoryUI(matchedCat)
+                    renderCategories()
+                }
+            }
+
+            if (parsed.account && accountList.length > 0) {
+                const matchedAcc = fuzzyMatchAccount(parsed.account, accountList)
+                if (matchedAcc) {
+                    setSelectedAccount(matchedAcc.id)
+                    updateAccountSelectorUI()
+                }
+            }
+
+            showToast('已將項目填入記帳表單，可微調後儲存', 'success')
+        }
+
+        openAIAssistantModal({
+            app: this.app,
+            autoStartMic: true,
+            onFillSingleRecord: applySingleRecordToForm,
+            onVoiceStopChange: stopFn => {
+                this._activeVoiceStop = stopFn
+            },
+            onDataMutated: async () => {
+                if (typeof this.app.syncWidgets === 'function') {
+                    await this.app.syncWidgets().catch(() => {})
+                }
+            },
         })
     }
 
