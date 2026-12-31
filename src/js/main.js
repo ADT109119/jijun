@@ -1475,6 +1475,17 @@ export class EasyAccountingApp {
             navAddIcon.className = 'fa-solid fa-plus text-2xl md:text-xl'
         }
     }
+
+    /**
+     * 同步刷新 Android 桌面小工具資料（供各頁面與 AI 助理執行寫入動作後呼叫）
+     */
+    async syncWidgets() {
+        try {
+            await updateAndroidWidget(this.dataService, this.budgetManager)
+        } catch (err) {
+            console.warn('更新 Android Widget 失敗:', err)
+        }
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {

@@ -74,7 +74,7 @@ public class KeypadCategoryService extends RemoteViewsService {
         if (tf == null) return null;
 
         float density = context.getResources().getDisplayMetrics().density;
-        int sizePx = Math.max(64, Math.round(28f * density));
+        int sizePx = Math.min(72, Math.max(56, Math.round(24f * density)));
         String cacheKey = "g|" + glyph + "|" + fontStyle + "|" + bgColor + "|" + sizePx;
         synchronized (BADGE_CACHE) {
             Bitmap cached = BADGE_CACHE.get(cacheKey);
@@ -126,7 +126,7 @@ public class KeypadCategoryService extends RemoteViewsService {
      */
     private static Bitmap renderVectorBadge(Context context, int iconRes, int bgColor) {
         float density = context.getResources().getDisplayMetrics().density;
-        int sizePx = Math.max(64, Math.round(28f * density));
+        int sizePx = Math.min(72, Math.max(56, Math.round(24f * density)));
         String cacheKey = "v|" + iconRes + "|" + bgColor + "|" + sizePx;
         synchronized (BADGE_CACHE) {
             Bitmap cached = BADGE_CACHE.get(cacheKey);
@@ -244,41 +244,7 @@ public class KeypadCategoryService extends RemoteViewsService {
             CatEntry item = snapshot.get(position);
             WidgetThemeHelper.Palette p = palette != null ? palette : WidgetThemeHelper.resolve(context);
             boolean isSelected = item.id.equals(selectedCatId);
-
-            RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.keypad_cat_item);
-            rv.setTextViewText(R.id.keypad_cat_item_name, truncate(item.name, 4));
-
-            // 優先使用 FontAwesome 真實字形繪製圓形彩色縮圖；無字形時改以向量圖示繪製圓形 Bitmap
-            Bitmap badge = renderGlyphBadge(context, item.glyph, item.fontStyle, item.color);
-            if (badge == null) {
-                badge = renderVectorBadge(context, resolveIconRes(item.id, item.iconClass), item.color);
-            }
-            if (badge != null) {
-                rv.setInt(R.id.keypad_cat_item_icon, "setBackgroundResource", 0);
-                rv.setViewPadding(R.id.keypad_cat_item_icon, 0, 0, 0, 0);
-                rv.setImageViewBitmap(R.id.keypad_cat_item_icon, badge);
-            } else {
-                int pad = Math.round(6f * context.getResources().getDisplayMetrics().density);
-                rv.setViewPadding(R.id.keypad_cat_item_icon, pad, pad, pad, pad);
-                rv.setImageViewResource(R.id.keypad_cat_item_icon, resolveIconRes(item.id, item.iconClass));
-                rv.setInt(R.id.keypad_cat_item_icon, "setBackgroundResource", R.drawable.widget_circle_bg);
-            }
-
-            // 選中項目使用主題強調色高亮，未選中項目融入分類欄面板
-            int itemBg = isSelected ? p.accent : WidgetThemeHelper.withAlpha(p.keyBg, p.isDark ? 190 : 210);
-            int fallbackBg = isSelected
-                    ? R.drawable.widget_chip_pill_accent
-                    : (p.isDark ? R.drawable.widget_chip_pill_dark : R.drawable.widget_chip_pill_light);
-            WidgetThemeHelper.applyTintedShape(rv, R.id.keypad_cat_item_root, R.drawable.widget_chip_pill, itemBg, fallbackBg);
-            rv.setTextColor(R.id.keypad_cat_item_name, isSelected ? p.textOnAccent : p.textPrimary);
-
-            // 填寫點擊事件資料（供 PendingIntentTemplate 接收）
-            Intent fillIn = new Intent();
-            fillIn.putExtra(QuickKeypadWidgetProvider.EXTRA_VALUE, item.id);
-            fillIn.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-            rv.setOnClickFillInIntent(R.id.keypad_cat_item_root, fillIn);
-
-            return rv;
+            return buildCategoryItemView(context, appWidgetId, item, isSelected, p);
         }
 
         @Override
@@ -300,58 +266,104 @@ public class KeypadCategoryService extends RemoteViewsService {
         public boolean hasStableIds() {
             return false;
         }
+    }
 
-        private String truncate(String s, int max) {
-            if (s == null) return "";
-            String t = s.trim();
-            return t.length() <= max ? t : t.substring(0, max);
+    /**
+     * 建立單一分類列項 RemoteViews（供 API 31+ RemoteCollectionItems 同步直推與 API 24–30 RemoteViewsService 共用）。
+     */
+    static RemoteViews buildCategoryItemView(
+            Context context,
+            int appWidgetId,
+            CatEntry item,
+            boolean isSelected,
+            WidgetThemeHelper.Palette p
+    ) {
+        RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.keypad_cat_item);
+        rv.setTextViewText(R.id.keypad_cat_item_name, truncateName(item.name, 4));
+
+        // 優先使用 FontAwesome 真實字形繪製圓形彩色縮圖；無字形時改以向量圖示繪製圓形 Bitmap
+        Bitmap badge = renderGlyphBadge(context, item.glyph, item.fontStyle, item.color);
+        if (badge == null) {
+            badge = renderVectorBadge(context, resolveIconRes(item.id, item.iconClass), item.color);
+        }
+        if (badge != null) {
+            rv.setInt(R.id.keypad_cat_item_icon, "setBackgroundResource", 0);
+            rv.setViewPadding(R.id.keypad_cat_item_icon, 0, 0, 0, 0);
+            rv.setImageViewBitmap(R.id.keypad_cat_item_icon, badge);
+        } else {
+            int pad = Math.round(6f * context.getResources().getDisplayMetrics().density);
+            rv.setViewPadding(R.id.keypad_cat_item_icon, pad, pad, pad, pad);
+            rv.setImageViewResource(R.id.keypad_cat_item_icon, resolveIconRes(item.id, item.iconClass));
+            rv.setInt(R.id.keypad_cat_item_icon, "setBackgroundResource", R.drawable.widget_circle_bg);
         }
 
-        private int resolveIconRes(String catId, String iconClass) {
-            String ic = iconClass != null ? iconClass.toLowerCase(Locale.US) : "";
-            String id = catId != null ? catId.toLowerCase(Locale.US) : "";
+        // 選中項目使用主題強調色高亮，未選中項目融入分類欄面板
+        int itemBg = isSelected ? p.accent : WidgetThemeHelper.withAlpha(p.keyBg, p.isDark ? 190 : 210);
+        int fallbackBg = isSelected
+                ? R.drawable.widget_chip_pill_accent
+                : (p.isDark ? R.drawable.widget_chip_pill_dark : R.drawable.widget_chip_pill_light);
+        WidgetThemeHelper.applyTintedShape(rv, R.id.keypad_cat_item_root, R.drawable.widget_chip_pill, itemBg, fallbackBg);
+        rv.setTextColor(R.id.keypad_cat_item_name, isSelected ? p.textOnAccent : p.textPrimary);
 
-            if ("food".equals(id) || ic.contains("utensils") || ic.contains("coffee") || ic.contains("mug") || ic.contains("burger") || ic.contains("pizza")) {
-                return R.drawable.ic_cat_food;
-            }
-            if ("traffic".equals(id) || "transport".equals(id) || ic.contains("car") || ic.contains("bus") || ic.contains("train") || ic.contains("motorcycle") || ic.contains("subway")) {
-                return R.drawable.ic_cat_transport;
-            }
-            if ("fun".equals(id) || "entertainment".equals(id) || ic.contains("gamepad") || ic.contains("film") || ic.contains("music") || ic.contains("ticket")) {
-                return R.drawable.ic_cat_entertainment;
-            }
-            if ("life".equals(id) || "daily".equals(id) || ic.contains("home") || ic.contains("house")) {
-                return R.drawable.ic_cat_daily;
-            }
-            if ("shopping".equals(id) || ic.contains("shopping") || ic.contains("bag") || ic.contains("cart") || ic.contains("store")) {
-                return R.drawable.ic_cat_shopping;
-            }
-            if ("medi".equals(id) || ic.contains("hospital") || ic.contains("medkit") || ic.contains("pills") || ic.contains("heart")) {
-                return R.drawable.ic_cat_medi;
-            }
-            if ("edu".equals(id) || ic.contains("book") || ic.contains("graduation") || ic.contains("school")) {
-                return R.drawable.ic_cat_edu;
-            }
-            if ("salary".equals(id) || ic.contains("money") || ic.contains("dollar") || ic.contains("coins")) {
-                return R.drawable.ic_cat_salary;
-            }
-            if ("bonus".equals(id) || ic.contains("gift") || ic.contains("award") || ic.contains("star")) {
-                return R.drawable.ic_cat_bonus;
-            }
-            if ("pocket".equals(id) || ic.contains("wallet")) {
-                return R.drawable.ic_cat_pocket;
-            }
-            if ("parttime".equals(id) || ic.contains("clock") || ic.contains("briefcase")) {
-                return R.drawable.ic_cat_parttime;
-            }
-            if ("invest".equals(id) || ic.contains("chart") || ic.contains("trending")) {
-                return R.drawable.ic_cat_invest;
-            }
-            if ("interest".equals(id) || ic.contains("university") || ic.contains("landmark") || ic.contains("piggy")) {
-                return R.drawable.ic_cat_interest;
-            }
-            return R.drawable.ic_cat_another;
+        // 填寫點擊事件資料（供 PendingIntentTemplate 接收）
+        Intent fillIn = new Intent();
+        fillIn.putExtra(QuickKeypadWidgetProvider.EXTRA_VALUE, item.id);
+        fillIn.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        rv.setOnClickFillInIntent(R.id.keypad_cat_item_root, fillIn);
+
+        return rv;
+    }
+
+    private static String truncateName(String s, int max) {
+        if (s == null) return "";
+        String t = s.trim();
+        return t.length() <= max ? t : t.substring(0, max);
+    }
+
+    private static int resolveIconRes(String catId, String iconClass) {
+        String ic = iconClass != null ? iconClass.toLowerCase(Locale.US) : "";
+        String id = catId != null ? catId.toLowerCase(Locale.US) : "";
+
+        if ("food".equals(id) || ic.contains("utensils") || ic.contains("coffee") || ic.contains("mug") || ic.contains("burger") || ic.contains("pizza")) {
+            return R.drawable.ic_cat_food;
         }
+        if ("traffic".equals(id) || "transport".equals(id) || ic.contains("car") || ic.contains("bus") || ic.contains("train") || ic.contains("motorcycle") || ic.contains("subway")) {
+            return R.drawable.ic_cat_transport;
+        }
+        if ("fun".equals(id) || "entertainment".equals(id) || ic.contains("gamepad") || ic.contains("film") || ic.contains("music") || ic.contains("ticket")) {
+            return R.drawable.ic_cat_entertainment;
+        }
+        if ("life".equals(id) || "daily".equals(id) || ic.contains("home") || ic.contains("house")) {
+            return R.drawable.ic_cat_daily;
+        }
+        if ("shopping".equals(id) || ic.contains("shopping") || ic.contains("bag") || ic.contains("cart") || ic.contains("store")) {
+            return R.drawable.ic_cat_shopping;
+        }
+        if ("medi".equals(id) || ic.contains("hospital") || ic.contains("medkit") || ic.contains("pills") || ic.contains("heart")) {
+            return R.drawable.ic_cat_medi;
+        }
+        if ("edu".equals(id) || ic.contains("book") || ic.contains("graduation") || ic.contains("school")) {
+            return R.drawable.ic_cat_edu;
+        }
+        if ("salary".equals(id) || ic.contains("money") || ic.contains("dollar") || ic.contains("coins")) {
+            return R.drawable.ic_cat_salary;
+        }
+        if ("bonus".equals(id) || ic.contains("gift") || ic.contains("award") || ic.contains("star")) {
+            return R.drawable.ic_cat_bonus;
+        }
+        if ("pocket".equals(id) || ic.contains("wallet")) {
+            return R.drawable.ic_cat_pocket;
+        }
+        if ("parttime".equals(id) || ic.contains("clock") || ic.contains("briefcase")) {
+            return R.drawable.ic_cat_parttime;
+        }
+        if ("invest".equals(id) || ic.contains("chart") || ic.contains("trending")) {
+            return R.drawable.ic_cat_invest;
+        }
+        if ("interest".equals(id) || ic.contains("university") || ic.contains("landmark") || ic.contains("piggy")) {
+            return R.drawable.ic_cat_interest;
+        }
+        return R.drawable.ic_cat_another;
     }
 
     static List<CatEntry> loadCategoryEntries(SharedPreferences pref, boolean isIncome) {

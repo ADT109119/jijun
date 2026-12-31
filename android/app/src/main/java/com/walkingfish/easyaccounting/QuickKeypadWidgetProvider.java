@@ -59,6 +59,8 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
     static final String KEY_FEEDBACK = "keypad_feedback";
 
     private static final double MAX_AMOUNT = 999_999_999.99;
+    /** API 31+ 使用 RemoteCollectionItems 同步直推分類清單的上限（避免超過 Binder 1MB 限制） */
+    private static final int MAX_INLINE_COLLECTION_ITEMS = 24;
 
     public static final String ACTION_DIGIT = "com.walkingfish.easyaccounting.KEYPAD_DIGIT";
     public static final String ACTION_OP = "com.walkingfish.easyaccounting.KEYPAD_OP";
@@ -576,15 +578,23 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
             int[] ids,
             boolean refreshList
     ) {
+        boolean anyUsedServiceAdapter = false;
         for (int id : ids) {
-            updateAppWidget(context, mgr, id);
+            boolean usedInline = updateAppWidget(context, mgr, id);
+            if (!usedInline) {
+                anyUsedServiceAdapter = true;
+            }
         }
-        if (refreshList) {
+        if (refreshList && anyUsedServiceAdapter) {
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.keypad_cat_list);
         }
     }
 
-    private static void updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
+    /**
+     * 更新小工具畫面。
+     * @return true 表示分類清單已透過 API 31+ RemoteCollectionItems 同步原子更新（不需再呼叫 notifyAppWidgetViewDataChanged）
+     */
+    private static boolean updateAppWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId) {
         SharedPreferences dataPref = context.getSharedPreferences(DATA_PREF_NAME, Context.MODE_PRIVATE);
         SharedPreferences keypadPref = context.getSharedPreferences(KEYPAD_PREF_NAME, Context.MODE_PRIVATE);
 
@@ -630,11 +640,36 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.keypad_status_text, statusStr);
         views.setTextColor(R.id.keypad_status_text, !feedback.isEmpty() ? p.income : p.textSecondary);
 
-        // 綁定左側可滑動分類縮圖 ListView
-        Intent serviceIntent = new Intent(context, KeypadCategoryService.class);
-        serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-        serviceIntent.setData(Uri.parse(serviceIntent.toUri(Intent.URI_INTENT_SCHEME)));
-        views.setRemoteAdapter(R.id.keypad_cat_list, serviceIntent);
+        // 綁定左側可滑動分類縮圖 ListView：
+        // API 31+ 使用 RemoteCollectionItems 同步內嵌清單，與頂部支出/收入按鈕及狀態列在同一幀原子刷新，
+        // 避免 RemoteViewsService + notifyAppWidgetViewDataChanged 與 updateAppWidget 競態導致點擊後無立即反應
+        boolean usedInlineCollection = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cats.size() <= MAX_INLINE_COLLECTION_ITEMS) {
+            RemoteViews.RemoteCollectionItems.Builder itemsBuilder =
+                    new RemoteViews.RemoteCollectionItems.Builder()
+                            .setHasStableIds(true)
+                            .setViewTypeCount(1);
+            Set<Long> usedIds = new HashSet<>();
+            long typeOffset = isIncome ? (1L << 33) : 0L;
+            for (int i = 0; i < cats.size(); i++) {
+                KeypadCategoryService.CatEntry entry = cats.get(i);
+                long itemId = typeOffset | (((long) entry.id.hashCode()) & 0xFFFFFFFFL);
+                while (!usedIds.add(itemId)) {
+                    itemId++;
+                }
+                RemoteViews itemRv = KeypadCategoryService.buildCategoryItemView(
+                        context, appWidgetId, entry, entry.id.equals(selectedCat), p
+                );
+                itemsBuilder.addItem(itemId, itemRv);
+            }
+            views.setRemoteAdapter(R.id.keypad_cat_list, itemsBuilder.build());
+            usedInlineCollection = true;
+        } else {
+            Intent serviceIntent = new Intent(context, KeypadCategoryService.class);
+            serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+            serviceIntent.setData(Uri.parse(serviceIntent.toUri(Intent.URI_INTENT_SCHEME)));
+            views.setRemoteAdapter(R.id.keypad_cat_list, serviceIntent);
+        }
 
         Intent itemClickTemplate = new Intent(context, WidgetActionReceiver.class);
         itemClickTemplate.setAction(ACTION_SELECT_CAT);
@@ -718,6 +753,7 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.keypad_btn_save, buildBroadcast(context, appWidgetId, ACTION_SAVE, null, 47));
 
         appWidgetManager.updateAppWidget(appWidgetId, views);
+        return usedInlineCollection;
     }
 
     private static int requestCodeFor(int appWidgetId, int slot) {
@@ -755,13 +791,6 @@ public class QuickKeypadWidgetProvider extends AppWidgetProvider {
         int[] ids = mgr.getAppWidgetIds(new ComponentName(context, QuickKeypadWidgetProvider.class));
         if (ids == null || ids.length == 0) return;
 
-        Intent intent = new Intent(context, QuickKeypadWidgetProvider.class);
-        intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
-        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
-        context.sendBroadcast(intent);
-
-        if (refreshList) {
-            mgr.notifyAppWidgetViewDataChanged(ids, R.id.keypad_cat_list);
-        }
+        updateWidgetsDirectly(context, mgr, ids, refreshList);
     }
 }
