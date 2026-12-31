@@ -1139,14 +1139,23 @@ class DataService {
         if (self.crypto && self.crypto.randomUUID) {
             return self.crypto.randomUUID()
         }
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(
-            /[xy]/g,
-            function (c) {
-                const r = (Math.random() * 16) | 0,
-                    v = c === 'x' ? r : (r & 0x3) | 0x8
-                return v.toString(16)
-            }
-        )
+        if (self.crypto && self.crypto.getRandomValues) {
+            const bytes = new Uint8Array(16)
+            self.crypto.getRandomValues(bytes)
+
+            // RFC4122 version 4
+            bytes[6] = (bytes[6] & 0x0f) | 0x40
+            bytes[8] = (bytes[8] & 0x3f) | 0x80
+
+            const hex = Array.from(bytes, (b) =>
+                b.toString(16).padStart(2, '0')
+            ).join('')
+            return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(
+                12,
+                16
+            )}-${hex.slice(16, 20)}-${hex.slice(20)}`
+        }
+        throw new Error('Secure UUID generation is not supported in this environment')
     }
 
     // 透過 UUID 尋找指定 Store 的單一紀錄
