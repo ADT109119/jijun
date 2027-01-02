@@ -29,6 +29,8 @@ import { RewardService } from './rewardService.js'
 import { NotificationService } from './notificationService.js'
 import { ThemeManager } from './themeManager.js'
 import { AIService } from './aiService.js'
+import { OcrService } from './ocrService.js'
+import { setDefaultOcrService } from './receiptScannerService.js'
 import { Router } from './router.js'
 import { GuideManager } from './tourManager.js'
 import { escapeHTML } from './utils.js'
@@ -67,6 +69,8 @@ export class EasyAccountingApp {
 
         this.dataService = new DataService()
         this.aiService = new AIService(this.dataService)
+        this.ocrService = new OcrService()
+        setDefaultOcrService(this.ocrService)
         this.categoryManager = new CategoryManager(this.dataService)
         this.changelogManager = new ChangelogManager()
         // 為導覽系統提供 app 引用（Phase 5 版本導覽：Changelog 關閉後串列觸發）

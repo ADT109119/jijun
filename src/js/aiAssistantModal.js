@@ -733,7 +733,7 @@ export function openAIAssistantModal(options = {}) {
 
         try {
             const [scanResult, contextData] = await Promise.all([
-                recognizeReceiptImage(file),
+                recognizeReceiptImage(file, { ocrService: app.ocrService }),
                 loadContextData(),
             ])
 
@@ -744,15 +744,20 @@ export function openAIAssistantModal(options = {}) {
             if (scanResult.parsedReceipt) {
                 const pr = scanResult.parsedReceipt
                 const hasItems = Array.isArray(pr.items) && pr.items.length > 0
-                const sourceLabel =
-                    scanResult.source === 'einvoice_qr' ? '電子發票 QR 秒解' : '收據 OCR 辨識'
+                const isQr = scanResult.source === 'einvoice_qr'
+                const confPct =
+                    !isQr && typeof scanResult.ocrMeta?.confidence === 'number' && scanResult.ocrMeta.confidence > 0
+                        ? ` (${Math.round(scanResult.ocrMeta.confidence * 100)}%)`
+                        : ''
+                const sourceLabel = isQr ? '電子發票 QR 秒解' : `收據 OCR 辨識${confPct}`
+                const sourceIcon = isQr ? 'fa-qrcode' : 'fa-eye'
 
                 receiptCard.innerHTML = `
                     <div class="flex items-start gap-3">
                         <img src="${escapeHTML(scanResult.previewDataUrl)}" alt="收據預覽" class="w-16 h-20 object-cover rounded-xl border border-wabi-border shrink-0" />
                         <div class="flex-1 min-w-0 space-y-1">
                             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                                <i class="fa-solid fa-qrcode"></i> ${sourceLabel}
+                                <i class="fa-solid ${sourceIcon}"></i> ${escapeHTML(sourceLabel)}
                             </span>
                             <div class="text-sm font-bold text-wabi-text-primary truncate">${escapeHTML(pr.merchant || '收據消費')}</div>
                             <div class="text-xs text-wabi-text-secondary">日期：${escapeHTML(pr.date)} · 總金額：$${formatCurrency(pr.totalAmount || 0)}</div>

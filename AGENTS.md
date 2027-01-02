@@ -8,6 +8,8 @@ src/js/
 ├── retirementReport.js  # 退休 Monte Carlo 模擬與資產提領推演引擎
 ├── themeManager.js      # 主題管理 (深淺色模式四態切換 system/light/dark/custom、prefers-color-scheme 動態監聽、meta theme-color 同步、套用 CSS 變數、圖示替換；SVG/CSS 注入消毒)
 ├── aiService.js         # PWA 離線 AI 記帳服務 (wllama WASM + 58M GGUF 推論引擎，含語意守門校正 applySemanticGuardrail、對齊訓練集 Prompt 格式、無痛換模防錯、HEAD ETag 版次檢驗與即時 Token 串流)
+├── ocrService.js        # 可插拔端側 CRNN 收據 OCR 服務 (Otsu 水平投影切行、CRNN 張量前處理、CTC Greedy 解碼、ONNX/Remote/Native 多後端與 Cache Storage 離線快取；對接規格見 .agents/docs/ocr-integration-api.md)
+├── receiptScannerService.js # 三層收據辨識管線 (Tier 0 台灣電子發票雙 QR、Tier 1 OcrService/NativeOcr、Tier 2 parseReceiptText → Protocol v2.1 Tool Calls)
 ├── dataService.js       # IndexedDB 資料存取層 (Schema v15: 多帳本 + 攤提/分期 + 信用卡支援 + 群組分帳與單筆個別還款)
 ├── ledgerManager.js     # 帳本管理商業邏輯 (建立、切換、刪除、共用邀請/移除、Drive/自架權限撤銷)
 ├── groupManager.js      # 群組分帳管理商業邏輯 (建立、刪除群組、一鍵結清與單筆明細個別還款 settleGroupRecord)
@@ -49,6 +51,9 @@ src/js/pages/
 └── ...                  # 其他頁面
 
 server/                  # Docker 自架同步伺服器 (SQLite WAL、Per-Device 獨立日誌、scrypt-kdf、RateLimiter)
+tools/
+├── jijun-ai-training/   # Git submodule：端側 58M LLM 訓練與 v5 資料管線
+└── receipt-ocr/         # Git submodule：收據 CRNN OCR 模型訓練與匯出專案（對接契約見 .agents/docs/ocr-integration-api.md）
 
 src/css/
 └── main.css             # 主樣式表

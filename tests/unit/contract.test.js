@@ -7,6 +7,7 @@ import { join } from 'node:path'
 
 import DataService from '../../src/js/dataService.js'
 import { AIService } from '../../src/js/aiService.js'
+import { OcrService } from '../../src/js/ocrService.js'
 import { CategoryManager } from '../../src/js/categoryManager.js'
 import { ChangelogManager } from '../../src/js/changelog.js'
 import { BudgetManager } from '../../src/js/budgetManager.js'
@@ -26,6 +27,7 @@ import { EasyAccountingApp } from '../../src/js/main.js'
 const serviceClasses = {
     dataService: DataService,
     aiService: AIService,
+    ocrService: OcrService,
     categoryManager: CategoryManager,
     changelogManager: ChangelogManager,
     budgetManager: BudgetManager,

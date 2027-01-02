@@ -1,3 +1,6 @@
 [submodule "tools/jijun-ai-training"]
 	path = tools/jijun-ai-training
 	url = https://github.com/ADT109119/jijun-ai-training
+[submodule "tools/receipt-ocr"]
+	path = tools/receipt-ocr
+	url = https://github.com/ADT109119/receipt-ocr

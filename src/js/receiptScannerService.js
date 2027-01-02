@@ -15,6 +15,25 @@ import {
 import { validateCall } from './toolsSchema.js'
 import { roundMoney, formatDateToString } from './utils.js'
 
+/** @type {import('./ocrService.js').OcrService|null} 預設端側 OCR 服務實例（由 main.js 注入） */
+let defaultOcrService = null
+
+/**
+ * 註冊預設 OCR 服務實例（供 recognizeReceiptImage 自動於 Tier 1 呼叫）
+ * @param {import('./ocrService.js').OcrService|null} service
+ */
+export function setDefaultOcrService(service) {
+    defaultOcrService = service || null
+}
+
+/**
+ * 取得目前註冊的預設 OCR 服務實例
+ * @returns {import('./ocrService.js').OcrService|null}
+ */
+export function getDefaultOcrService() {
+    return defaultOcrService
+}
+
 /**
  * 解析台灣電子發票證明聯左／右 QR Code（支援單掃左 QR 或同時解出左右雙 QR）
  * 財政部規格：
@@ -490,13 +509,18 @@ export async function scanQrCodesFromCanvas(canvas) {
 /**
  * 讀取圖片檔案並依序執行 Tier 0（電子發票 QR）→ Tier 1（端側 OCR）→ Tier 2（收據結構化解析）
  * @param {File|Blob} file
- * @param {{ ocrProvider?: (canvas: HTMLCanvasElement, dataUrl: string) => Promise<string> }} [options]
+ * @param {{
+ *   ocrProvider?: (canvas: HTMLCanvasElement, dataUrl: string) => Promise<string|{ text: string, lines?: Array<object>, confidence?: number, backend?: string, durationMs?: number, modelVersion?: string }>,
+ *   ocrService?: import('./ocrService.js').OcrService|null,
+ *   ocrOptions?: object
+ * }} [options]
  * @returns {Promise<{
  *   source: 'einvoice_qr'|'ocr'|'manual_needed',
  *   rawText: string,
  *   parsedReceipt: object|null,
  *   qrData: object|null,
- *   previewDataUrl: string
+ *   previewDataUrl: string,
+ *   ocrMeta: object|null
  * }>}
  */
 export async function recognizeReceiptImage(file, options = {}) {
@@ -544,21 +568,68 @@ export async function recognizeReceiptImage(file, options = {}) {
             },
             qrData,
             previewDataUrl,
+            ocrMeta: null,
         }
     }
 
-    // Tier 1：可插拔 OCR 引擎（自訂 Provider → Android Capacitor NativeOcr ML Kit → 瀏覽器 Tesseract）
+    // Tier 1：可插拔 OCR 引擎（自訂 Provider → OcrService CRNN/ONNX/Remote → Capacitor NativeOcr → Tesseract）
     let ocrText = ''
+    let ocrMeta = null
+    const ocrService = options.ocrService !== undefined ? options.ocrService : defaultOcrService
+
     try {
         if (typeof options.ocrProvider === 'function') {
-            ocrText = String((await options.ocrProvider(processedCanvas, previewDataUrl)) || '')
+            const rawResult = await options.ocrProvider(processedCanvas, previewDataUrl)
+            if (rawResult && typeof rawResult === 'object') {
+                ocrText = String(rawResult.text || '')
+                ocrMeta = {
+                    backend: rawResult.backend || 'custom',
+                    confidence: rawResult.confidence ?? null,
+                    lines: Array.isArray(rawResult.lines) ? rawResult.lines : [],
+                    durationMs: rawResult.durationMs ?? null,
+                    modelVersion: rawResult.modelVersion || '',
+                }
+            } else {
+                ocrText = String(rawResult || '')
+                ocrMeta = { backend: 'custom', confidence: null, lines: [], durationMs: null, modelVersion: '' }
+            }
+        } else if (ocrService && typeof ocrService.isEnabled === 'function' && ocrService.isEnabled()) {
+            const ocrRes = await ocrService.recognizeCanvas(processedCanvas, {
+                previewDataUrl,
+                ...(options.ocrOptions || {}),
+            })
+            ocrText = String(ocrRes?.text || '')
+            ocrMeta = {
+                backend: ocrRes?.backend || 'onnx',
+                confidence: ocrRes?.confidence ?? null,
+                lines: Array.isArray(ocrRes?.lines) ? ocrRes.lines : [],
+                durationMs: ocrRes?.durationMs ?? null,
+                modelVersion: ocrRes?.modelVersion || '',
+            }
         } else if (typeof window !== 'undefined' && window.Capacitor?.Plugins?.NativeOcr?.recognizeText) {
             const base64 = previewDataUrl.replace(/^data:image\/[^;]+;base64,/, '')
             const res = await window.Capacitor.Plugins.NativeOcr.recognizeText({ base64 })
             ocrText = String(res?.text || '')
+            ocrMeta = {
+                backend: 'native',
+                confidence: res?.confidence ?? null,
+                lines: Array.isArray(res?.lines) ? res.lines : [],
+                durationMs: null,
+                modelVersion: res?.modelVersion || 'native',
+            }
         } else if (typeof window !== 'undefined' && typeof window.Tesseract?.recognize === 'function') {
             const res = await window.Tesseract.recognize(processedCanvas, 'chi_tra+eng')
             ocrText = String(res?.data?.text || '')
+            ocrMeta = {
+                backend: 'tesseract',
+                confidence:
+                    typeof res?.data?.confidence === 'number'
+                        ? Math.round((res.data.confidence / 100) * 10000) / 10000
+                        : null,
+                lines: [],
+                durationMs: null,
+                modelVersion: 'tesseract',
+            }
         }
     } catch (err) {
         console.warn('[ReceiptScanner] OCR 辨識失敗，改為手動貼上或輸入:', err)
@@ -572,6 +643,7 @@ export async function recognizeReceiptImage(file, options = {}) {
             parsedReceipt,
             qrData: null,
             previewDataUrl,
+            ocrMeta,
         }
     }
 
@@ -581,5 +653,6 @@ export async function recognizeReceiptImage(file, options = {}) {
         parsedReceipt: null,
         qrData: null,
         previewDataUrl,
+        ocrMeta,
     }
 }
