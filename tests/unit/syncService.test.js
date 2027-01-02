@@ -2329,6 +2329,34 @@ describe('SyncService', () => {
             expect(ss.accessToken).toBeNull()
         })
 
+        it('原生登入傳入空 redirectUri 時送出 redirect_uri: ""，預設送出 postmessage', async () => {
+            ds = createMockDataService()
+            ss = createSyncService(ds)
+            const fetchSpy = vi.fn().mockResolvedValue(
+                jsonRes(200, {
+                    access_token: 'g-access',
+                    refresh_token: 'g-refresh',
+                    expires_in: 3600,
+                })
+            )
+            globalThis.fetch = fetchSpy
+
+            await ss.handleAuthCallback('native-code', '')
+            const nativeBody = JSON.parse(fetchSpy.mock.calls[0][1].body)
+            expect(nativeBody).toEqual({
+                code: 'native-code',
+                redirect_uri: '',
+            })
+
+            fetchSpy.mockClear()
+            await ss.handleAuthCallback('web-code')
+            const webBody = JSON.parse(fetchSpy.mock.calls[0][1].body)
+            expect(webBody).toEqual({
+                code: 'web-code',
+                redirect_uri: 'postmessage',
+            })
+        })
+
         it('對稱性驗證：自架登入清除 Google token（既有行為回歸）', async () => {
             ds = createMockDataService()
             ss = createSyncService(ds)

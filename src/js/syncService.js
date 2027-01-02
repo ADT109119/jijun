@@ -413,7 +413,9 @@ export class SyncService {
                 '@capgo/capacitor-social-login'
             )
 
-            const GOOGLE_CLIENT_ID = '350965300840-7eutjcl4jq930h5fjvoja4ho77q30cpp.apps.googleusercontent.com'
+            const nativeWebClientId =
+                GOOGLE_CLIENT_ID ||
+                '350965300840-7eutjcl4jq930h5fjvoja4ho77q30cpp.apps.googleusercontent.com'
 
             const nativeScopes = requestSharing
                 ? [
@@ -430,7 +432,7 @@ export class SyncService {
 
             await SocialLogin.initialize({
                 google: {
-                    webClientId: GOOGLE_CLIENT_ID,
+                    webClientId: nativeWebClientId,
                     mode: 'offline',
                 },
             })
@@ -449,7 +451,8 @@ export class SyncService {
                 )
             }
 
-            await this.handleAuthCallback(serverAuthCode)
+            // 原生 offline serverAuthCode 換取 token 時 redirect_uri 必須為空字串（不同於 Web GIS 的 'postmessage'）
+            await this.handleAuthCallback(serverAuthCode, '')
             if (requestSharing) {
                 await this.dataService.saveSetting({
                     key: 'sync_drive_file_authorized',
@@ -522,13 +525,14 @@ export class SyncService {
     /**
      * 用 authorization code 透過 Worker 換取 tokens
      * @param {string} code  Authorization code from Google
+     * @param {string} [redirectUri='postmessage']  Web GIS 用 'postmessage'；原生 Android/iOS serverAuthCode 用 ''
      */
-    async handleAuthCallback(code) {
+    async handleAuthCallback(code, redirectUri = 'postmessage') {
         const serverUrl = this.serverUrl.replace(/\/+$/, '')
         const res = await fetch(`${serverUrl}/api/auth/token`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code, redirect_uri: 'postmessage' }),
+            body: JSON.stringify({ code, redirect_uri: redirectUri }),
         })
 
         if (!res.ok) {

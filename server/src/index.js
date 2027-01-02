@@ -95,20 +95,37 @@ async function handleTokenExchange(request, env, corsHeaders) {
         )
     }
 
-    if (
-        redirect_uri !== undefined &&
-        redirect_uri !== null &&
-        (typeof redirect_uri !== 'string' || redirect_uri.trim() !== 'postmessage')
-    ) {
-        oauthLimiter.recordFailure(ipKey)
-        return jsonResponse(
-            { error: 'Invalid redirect_uri' },
-            400,
-            corsHeaders
-        )
+    // Web GIS popup 必須使用 'postmessage'；Android/iOS 原生 serverAuthCode 必須使用 ''（空字串）
+    let normalizedRedirectUri = 'postmessage'
+    if (redirect_uri !== undefined && redirect_uri !== null) {
+        if (typeof redirect_uri !== 'string') {
+            oauthLimiter.recordFailure(ipKey)
+            return jsonResponse(
+                { error: 'Invalid redirect_uri' },
+                400,
+                corsHeaders
+            )
+        }
+        const trimmed = redirect_uri.trim()
+        if (trimmed !== 'postmessage' && trimmed !== '') {
+            oauthLimiter.recordFailure(ipKey)
+            return jsonResponse(
+                { error: 'Invalid redirect_uri' },
+                400,
+                corsHeaders
+            )
+        }
+        normalizedRedirectUri = trimmed
     }
 
     try {
+        const tokenParams = new URLSearchParams({
+            code: code.trim(),
+            client_id: env.GOOGLE_CLIENT_ID,
+            client_secret: env.GOOGLE_CLIENT_SECRET,
+            redirect_uri: normalizedRedirectUri,
+            grant_type: 'authorization_code',
+        })
         const tokenResponse = await fetch(
             'https://oauth2.googleapis.com/token',
             {
@@ -116,13 +133,7 @@ async function handleTokenExchange(request, env, corsHeaders) {
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
-                body: new URLSearchParams({
-                    code: code.trim(),
-                    client_id: env.GOOGLE_CLIENT_ID,
-                    client_secret: env.GOOGLE_CLIENT_SECRET,
-                    redirect_uri: 'postmessage',
-                    grant_type: 'authorization_code',
-                }),
+                body: tokenParams,
                 signal: AbortSignal.timeout(10000),
             }
         )

@@ -14,7 +14,7 @@ android {
         applicationId "com.thewalkingfish.jijun"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 21912
+        versionCode 21913
         versionName "2.1.10.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

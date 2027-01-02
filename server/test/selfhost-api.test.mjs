@@ -1113,6 +1113,70 @@ console.log('== Batch C 安全與邊界回歸測試 ==')
     )
     check('OAuth /api/auth/refresh 非字串 refresh_token 回傳 400', oauthNonString.status === 400, oauthNonString.status)
 
+    const oauthBadRedirect = await handleRequest(
+        new Request('http://localhost/api/auth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: 'abc', redirect_uri: 'https://evil.example/cb' }),
+        }),
+        { GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', ALLOWED_ORIGINS: '*' },
+        null
+    )
+    check('OAuth /api/auth/token 非白名單 redirect_uri 回傳 400', oauthBadRedirect.status === 400, oauthBadRedirect.status)
+
+    // 原生 App（Android/iOS offline serverAuthCode）允許 redirect_uri: '' 並原樣轉送
+    const origFetch = globalThis.fetch
+    let capturedRedirectUris = []
+    globalThis.fetch = async (_url, init) => {
+        const params = new URLSearchParams(init.body.toString())
+        capturedRedirectUris.push(params.get('redirect_uri'))
+        return new Response(
+            JSON.stringify({ access_token: 'tok', expires_in: 3600, token_type: 'Bearer' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+    }
+    try {
+        const nativeRes = await handleRequest(
+            new Request('http://localhost/api/auth/token', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Origin: 'https://localhost',
+                },
+                body: JSON.stringify({ code: 'native-auth-code', redirect_uri: '' }),
+            }),
+            {
+                GOOGLE_CLIENT_ID: 'cid',
+                GOOGLE_CLIENT_SECRET: 'sec',
+                ALLOWED_ORIGINS: 'https://jijun.the-walking-fish.com,https://localhost,capacitor://localhost',
+            },
+            null
+        )
+        const webRes = await handleRequest(
+            new Request('http://localhost/api/auth/token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code: 'web-auth-code' }),
+            }),
+            { GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', ALLOWED_ORIGINS: '*' },
+            null
+        )
+        check(
+            'OAuth /api/auth/token 支援原生空 redirect_uri 且回傳 Capacitor CORS',
+            nativeRes.status === 200 &&
+                capturedRedirectUris[0] === '' &&
+                nativeRes.headers.get('Access-Control-Allow-Origin') === 'https://localhost',
+            { status: nativeRes.status, capturedRedirectUris, cors: nativeRes.headers.get('Access-Control-Allow-Origin') }
+        )
+        check(
+            'OAuth /api/auth/token 省略 redirect_uri 時預設轉送 postmessage',
+            webRes.status === 200 && capturedRedirectUris[1] === 'postmessage',
+            { status: webRes.status, capturedRedirectUris }
+        )
+    } finally {
+        globalThis.fetch = origFetch
+    }
+
     // 23.7 Token 90 天滑動有效期：超過 24 小時刷新、超過 90 天逾期刪除
     const uRow = await store.getUserByUsername('longpin_user')
     const slidingToken = 'tok_sliding_test_123456'
